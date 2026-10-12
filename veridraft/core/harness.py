@@ -295,6 +295,19 @@ class Harness:
                 f"{bundle_id!r} has gated claims no longer PASSED {sorted(stale)} — re-gate and "
                 f"re-assemble before draft")
 
+        if self.config.adapter_id("writing_engine") == "prepared-latex":
+            # The renderer must not accept a locally altered evidence envelope
+            # as if it were the current gated ledger's claims and results.
+            import json
+            p = workspace / "inputs" / "evidence_manifest.json"
+            envelope = json.loads(p.read_text()) if p.is_file() else {}
+            current_claims = [self.ledger.get_claim(cid) for cid in assembled]
+            expected_claims = [{"claim_id": c.claim_id, "evidence": [{"kind": e.kind.value, "ref": e.ref} for e in c.admissible_evidence()]} for c in current_claims if c]
+            cited = {rid for c in current_claims if c for rid in c.result_refs}
+            expected_results = [{"result_id": r.result_id, "metrics": r.metrics} for r in self.ledger.get_results(bundle_id) if r.result_id in cited]
+            if envelope.get("claim_ids") != assembled or envelope.get("claims") != expected_claims or envelope.get("results") != expected_results:
+                raise RuntimeError("prepared evidence envelope differs from current ledger")
+
         engine = self._adapter("writing_engine")
         out = engine.draft(str(workspace))
 

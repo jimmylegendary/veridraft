@@ -10,6 +10,8 @@ inputs — the gate is not advisory.
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import json
 
 from .models import Claim, ClaimType, GateStatus, ResultRef
 
@@ -47,6 +49,17 @@ def assemble_inputs(
     (inputs / "experimental_log.md").write_text(exp_log, encoding="utf-8")
     (inputs / "template.tex").write_text(template_tex, encoding="utf-8")
     (inputs / "conference_guidelines.md").write_text(guidelines_md, encoding="utf-8")
+
+    # Optional prepared-manuscript engines verify these current, assembled inputs
+    # and numeric bindings. Other engines remain unchanged.
+    evidence_manifest = {
+        "schema": "assembled-evidence@1",
+        "claim_ids": [c.claim_id for c in claims],
+        "claims": [{"claim_id": c.claim_id, "evidence": [{"kind": e.kind.value, "ref": e.ref} for e in c.admissible_evidence()]} for c in claims],
+        "results": [{"result_id": r.result_id, "metrics": r.metrics} for r in results if r.result_id in cited_results],
+        "input_sha256": {name: hashlib.sha256((inputs / name).read_bytes()).hexdigest() for name in ["idea.md", "experimental_log.md", "template.tex", "conference_guidelines.md"]},
+    }
+    (inputs / "evidence_manifest.json").write_text(json.dumps(evidence_manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     for p in figure_paths or []:
         src = Path(p)
@@ -122,7 +135,7 @@ def _build_experimental_log(
     data_section = "\n\n".join(data_blocks) or "(no CAW-01 result refs supplied)"
 
     observations = "\n".join(
-        f"- We observed that claim {c.claim_id} held under the reported setup."
+        f"- Reported statement for claim {c.claim_id}: {c.statement}"
         for c in claims
     )
 
@@ -133,6 +146,7 @@ def _build_experimental_log(
         "## 2. Raw Numeric Data\n\n"
         f"{data_section}\n\n"
         "## 3. Qualitative Observations\n\n"
+        "Evidence admission is not an independent empirical validation of the statements below.\n\n"
         f"{observations}\n"
     )
     return log, cited_ids

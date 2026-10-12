@@ -10,6 +10,7 @@ from . import (  # noqa: F401  (imported for registration side effects)
     engine_minimal_latex,
     engine_minimal_patent,
     engine_paperorchestra,
+    engine_prepared_latex,
     engine_patent_llm,
     sink_latex_pdf,
     source_caw02_bundle,
