@@ -3,6 +3,7 @@
 This verifies provenance and numeric bindings, not semantic entailment or novelty.
 TeX authors are trusted; the denylist is a guardrail, not a full TeX sandbox.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -34,7 +35,9 @@ def pointer(document, selector: str):
         raise ValueError("metric pointer must be JSON Pointer")
     for segment in selector[1:].split("/"):
         segment = segment.replace("~1", "/").replace("~0", "~")
-        document = document[int(segment)] if isinstance(document, list) else document[segment]
+        document = (
+            document[int(segment)] if isinstance(document, list) else document[segment]
+        )
     return document
 
 
@@ -50,7 +53,10 @@ def numeric(value) -> float:
 def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
     m = json.loads(manifest_path.read_text())
     e = json.loads((inputs / "evidence_manifest.json").read_text())
-    if m.get("schema") != "prepared-paper@1" or e.get("schema") != "assembled-evidence@1":
+    if (
+        m.get("schema") != "prepared-paper@1"
+        or e.get("schema") != "assembled-evidence@1"
+    ):
         raise ValueError("prepared/assembled schema differs")
     if set(m["claim_ids"]) != set(e["claim_ids"]) or not e["claim_ids"]:
         raise ValueError("prepared claim set differs from assembled claims")
@@ -67,7 +73,11 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
     if len(set(names)) != len(names) or set(m["files_sha256"]) != set(names):
         raise ValueError("prepared file allowlist differs")
     metrics_name = m.get("metrics_tex", "metrics.tex")
-    if metrics_name in names or Path(metrics_name).is_absolute() or ".." in Path(metrics_name).parts:
+    if (
+        metrics_name in names
+        or Path(metrics_name).is_absolute()
+        or ".." in Path(metrics_name).parts
+    ):
         raise ValueError("generated metrics asset must be reserved")
     files = {}
     for name in names:
@@ -81,9 +91,15 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         if Path(name).suffix != ".tex":
             continue
         text = data.decode("utf-8")
-        if re.search(r"\\(?:write|openin|openout|read|directlua|catcode|csname|newread|immediate)\b", text):
+        if re.search(
+            r"\\(?:write|openin|openout|read|directlua|catcode|csname|newread|immediate)\b",
+            text,
+        ):
             raise ValueError("unsafe TeX primitive in prepared source")
-        if re.search(r"\\(?:newcommand|renewcommand|providecommand|def|let)\s*\{?\\VD[A-Za-z]+", text):
+        if re.search(
+            r"\\(?:newcommand|renewcommand|providecommand|def|let)\s*\{?\\VD[A-Za-z]+",
+            text,
+        ):
             raise ValueError("prepared source overrides generated metric macro")
         matches = list(re.finditer(r"\\(?:input|include)\s*\{([^}]+)\}", text))
         if len(matches) != len(re.findall(r"\\(?:input|include)\b", text)):
@@ -102,9 +118,19 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
     sources = {}
     for artifact in m["artifacts"]:
         name, commit = artifact["path"], artifact["commit"]
-        if Path(name).is_absolute() or ".." in Path(name).parts or not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ValueError("artifact must name a relative path at an exact git commit")
-        proc = subprocess.run(["git", "-C", artifact["repo"], "show", f"{commit}:{name}"], capture_output=True, timeout=30)
+        if (
+            Path(name).is_absolute()
+            or ".." in Path(name).parts
+            or not re.fullmatch(r"[0-9a-f]{40}", commit)
+        ):
+            raise ValueError(
+                "artifact must name a relative path at an exact git commit"
+            )
+        proc = subprocess.run(
+            ["git", "-C", artifact["repo"], "show", f"{commit}:{name}"],
+            capture_output=True,
+            timeout=30,
+        )
         if proc.returncode or digest(proc.stdout) != artifact["sha256"]:
             raise ValueError(f"artifact git blob/hash differs: {artifact['id']}")
         if artifact["id"] in blobs:
@@ -115,18 +141,26 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
     if set(m["claim_bindings"]) != set(e["claim_ids"]):
         raise ValueError("claim evidence bindings are incomplete")
     for cid, ids in m["claim_bindings"].items():
-        refs = {v["ref"] for v in claims[cid]["evidence"] if v["kind"] == "source_artifact"}
+        refs = {
+            v["ref"] for v in claims[cid]["evidence"] if v["kind"] == "source_artifact"
+        }
         if not ids or any(sources.get(i) not in refs for i in ids):
             raise ValueError(f"claim source binding differs: {cid}")
 
-    metrics = {(r["result_id"], v["name"]): v["value"] for r in e["results"] for v in r.get("metrics", [])}
+    metrics = {
+        (r["result_id"], v["name"]): v["value"]
+        for r in e["results"]
+        for v in r.get("metrics", [])
+    }
     lines, macros = [], set()
     for binding in m["metrics"]:
         macro = binding["macro"]
         if not re.fullmatch(r"VD[A-Za-z]+", macro) or macro in macros:
             raise ValueError("invalid/duplicate metric macro")
         macros.add(macro)
-        actual = numeric(pointer(json.loads(blobs[binding["artifact"]]), binding["pointer"]))
+        actual = numeric(
+            pointer(json.loads(blobs[binding["artifact"]]), binding["pointer"])
+        )
         expected = numeric(metrics[binding["result_id"], binding["name"]])
         if actual != expected:
             raise ValueError(f"metric result/source mismatch: {macro}")
@@ -139,4 +173,11 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         lines.append(f"\\newcommand{{\\{macro}}}{{{formatted}}}")
     if not lines:
         raise ValueError("prepared paper needs numeric result bindings")
-    return {"files": files, "metrics_name": metrics_name, "metrics_tex": "\n".join(lines) + "\n", "claim_ids": sorted(e["claim_ids"]), "manifest_sha256": digest(manifest_path.read_bytes()), "artifact_sha256": {a["id"]: a["sha256"] for a in m["artifacts"]}}
+    return {
+        "files": files,
+        "metrics_name": metrics_name,
+        "metrics_tex": "\n".join(lines) + "\n",
+        "claim_ids": sorted(e["claim_ids"]),
+        "manifest_sha256": digest(manifest_path.read_bytes()),
+        "artifact_sha256": {a["id"]: a["sha256"] for a in m["artifacts"]},
+    }

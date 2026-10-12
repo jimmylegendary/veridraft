@@ -6,6 +6,8 @@ The ordinary `import-bundle → gate → assemble → draft → review → publi
 
 The prepared renderer checks the manuscript/asset allowlist and hashes, exact Git commits and blob hashes, claim-to-source bindings, and JSON-Pointer metrics against the current assembled result values. It generates reserved `VD...` LaTeX numeric macros, then invokes a real compiler with shell escape disabled. A compilation error fails; this engine never substitutes a skeletal/builtin PDF. The generated `prepared_provenance.json` records actual output hashes.
 
+Compilation uses a fresh owned build directory containing only the verified source/assets and generated metrics. A previous draft's unlisted local style file cannot be silently imported into a new build. Existing final artifacts are not used as compiler inputs.
+
 ## Configuration and manifest
 
 ```json
