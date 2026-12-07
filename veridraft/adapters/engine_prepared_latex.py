@@ -52,10 +52,10 @@ class PreparedLatexEngineAdapter:
         manifest_path = Path(self.config["manifest"])
         verified = validate_prepared(manifest_path, ws / "inputs")
         manifest = verified.pop("render_manifest", None)
+        renderer = self.config.get("renderer", "pdflatex")
         if manifest is not None:
             from ..core.paper_render import render_paper
 
-            renderer = self.config.get("renderer", "pdflatex")
             provenance = render_paper(ws, manifest, verified, renderer)
             return EngineOutput(
                 engine_adapter="prepared-latex", workspace_path=workspace,
@@ -68,7 +68,6 @@ class PreparedLatexEngineAdapter:
         if not final.resolve().is_relative_to(ws.resolve()):
             raise RuntimeError("prepared output is outside the owned workspace")
         # Direct engine calls do not read executable latexmkrc or enable shell escape.
-        renderer = self.config.get("renderer", "pdflatex")
         if renderer not in {"pdflatex", "lualatex"} or not shutil.which(renderer):
             raise RuntimeError("real LaTeX compiler unavailable; no PDF fallback")
         # A previous draft's unlisted local packages/assets must not participate.

@@ -1,5 +1,6 @@
 """Isolated multi-edition TeX builds and offline visual review artifacts."""
 
+from collections import Counter
 import html
 import json
 from pathlib import Path
@@ -45,7 +46,7 @@ def edition(build, final, edition_id, entry, renderer, manifest, verified):
     boxes = check_log((build / (stem + ".log")).read_text(errors="replace"), qa.get("max_overfull_pt", 2.0))
     pdf = final / ("paper.pdf" if edition_id == "en" else f"paper-{edition_id}.pdf")
     shutil.copyfile(build / (stem + ".pdf"), pdf)
-    count = check_pdf(pdf, manifest)
+    body, total = check_pdf(pdf, manifest)
     pages = []
     if qa.get("render_pages_png"):
         if not shutil.which("pdftoppm"):
@@ -57,61 +58,136 @@ def edition(build, final, edition_id, entry, renderer, manifest, verified):
         directory.mkdir(parents=True)
         command(["pdftoppm", "-png", "-r", str(dpi), str(pdf), "render"], build)
         rendered = sorted(build.glob("render-*.png"), key=lambda p: int(p.stem.split("-")[-1]))
-        if len(rendered) != count:
+        if not rendered or (total is not None and len(rendered) != total):
             raise RuntimeError("pdftoppm page count mismatch")
+        total = len(rendered)
         for i, page in enumerate(rendered, 1):
             target = directory / f"page-{i:02}.png"
             shutil.copyfile(page, target)
             pages.append(target.relative_to(final).as_posix())
-    return {"id": edition_id, "pdf": pdf.name, "page_count": count, "pages": pages, "overfull": boxes}
+    return {"id": edition_id, "pdf": pdf.name, "page_count": total, "body_pages": body,
+            "total_pages": total, "max_overfull_pt": max((b["pt"] for b in boxes), default=0.0),
+            "pages": pages, "overfull": boxes}
 
 
-def gallery(final, manifest, verified, editions):
-    media = []
+def media_records(manifest, verified):
+    records = []
+    names = set()
     for item in manifest.get("media_previews", []):
         pdf, png = (verified["files"][item[k]] for k in ("pdf", "png"))
-        if not pdf.startswith(b"%PDF-") or not png.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("media preview requires a PDF and PNG pair")
         name = "media/" + Path(item["png"]).name
-        if any(m["png"] == name for m in media):
+        if name in names:
             raise ValueError("duplicate preview filename")
-        (final / name).parent.mkdir(exist_ok=True)
-        (final / name).write_bytes(png)
-        media.append({"title": item.get("title", item.get("id", Path(name).stem)), "png": name,
-                      "pdf": item["pdf"], "pdf_sha256": digest(pdf), "png_sha256": digest(png)})
-    index = {"media": media, "editions": editions, "claims": verified["claims"],
-             "sources": verified["sources"]}
-    (final / "media_manifest.json").write_text(json.dumps(index, indent=2, ensure_ascii=False))
-    esc = html.escape
-    parts = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Visual review</title>',
-             '<style>body{font:1rem system-ui;margin:2rem}img{width:100%;height:auto}figure{margin:.4rem}'
-             'td,th{padding:.4rem;text-align:left}table{border-collapse:collapse;width:100%}'
-             '.tier{background:#e6edf4;padding:.2rem .5rem}</style><h1>Visual review</h1><h2>Claims</h2>']
-    for c in verified["claims"]:
-        parts.append(f'<p>{esc(c["claim_id"])} <span class="tier">{esc(c["claim_tier"])}</span></p>')
-    parts.append('<h2>Numeric bindings</h2><table><tr><th>Macro</th><th>Source or formula</th></tr>')
-    sources = {s["id"]: s for s in verified["sources"]}
-    for binding in verified["metrics"]:
-        source = sources[binding["artifact"]]
-        desc = f'{source["repo_name"]}/{source["path"]}@{source["commit"]}#{binding["pointer"]}'
-        parts.append(f'<tr><td>{esc(binding["macro"])}</td><td>{esc(desc)}</td></tr>')
-    for b in verified["derived_metrics"]:
-        desc = f'{b["op"]}({b["numerator"]}, {b["denominator"]}) × {b.get("scale", 1)}'
-        parts.append(f'<tr><td>{esc(b["macro"])}</td><td>{esc(desc)}</td></tr>')
-    parts.append("</table><h2>Figures</h2>")
-    for m in media:
-        title = esc(m["title"])
-        parts.append(f'<figure><img src="{quote(m["png"])}" alt="{title}"><figcaption>{title}</figcaption></figure>')
-    parts.append("<h2>Pages</h2><table><tr>")
-    parts.extend(f'<th>{esc(e["id"])}</th>' for e in editions)
-    parts.append("</tr>")
-    for i in range(max(len(e["pages"]) for e in editions)):
-        parts.append("<tr>")
-        for e in editions:
-            img = f'<img src="{quote(e["pages"][i])}" alt="Page {i + 1}">' if i < len(e["pages"]) else ""
-            parts.append(f"<td>{img}</td>")
-        parts.append("</tr>")
-    (final / "visual_gallery.html").write_text("\n".join(parts) + "</table></html>")
+        names.add(name)
+        refs = item.get("source_artifacts", [])
+        if not isinstance(refs, list) or any(not isinstance(k, str) or k not in verified["artifact_sha256"] for k in refs):
+            raise ValueError("invalid preview source_artifacts")
+        caption = item.get("caption", item.get("title"))
+        records.append({
+            "title": item.get("title", caption or item.get("id", Path(name).stem)), "figure_id": item.get("figure_id", item.get("id")),
+            "caption": caption, "png": name, "pdf": item["pdf"],
+            "pdf_sha256": digest(pdf), "png_sha256": digest(png),
+            "width": int.from_bytes(png[16:20], "big"), "height": int.from_bytes(png[20:24], "big"),
+            "source_artifacts": refs, "source_artifact_sha256": {k: verified["artifact_sha256"][k] for k in refs},
+        })
+    return records
+
+
+def display(value):
+    return html.escape(str(value)) if value is not None else "Unavailable"
+
+
+def zoom_image(path, label):
+    return (f'<button type="button" class="zoom" aria-label="Enlarge {display(label)}">'
+            f'<img loading="lazy" src="{quote(path)}" alt="{display(label)}"></button>')
+
+
+def review_table(title, headers, rows):
+    filters = sorted({kind for kind, cells in rows if kind})
+    options = ''.join(f'<option>{display(kind)}</option>' for kind in filters)
+    body = []
+    for kind, cells in rows:
+        values = ''.join(f'<td>{display(cell)}</td>' for cell in cells)
+        body.append(f'<tr data-kind="{display(kind)}">{values}</tr>')
+    headings = ''.join(f'<th scope="col">{display(cell)}</th>' for cell in headers)
+    return (f'<section class="review"><h2>{title}</h2><div class="tools">'
+            f'<label>Search <input type="search" aria-label="Search {title}"></label>'
+            f'<label>Filter <select aria-label="Filter {title}"><option value="">All</option>{options}</select></label>'
+            f'<output aria-live="polite">{len(rows)} rows</output></div><div class="scroll"><table>'
+            f'<thead><tr>{headings}</tr></thead><tbody>{"".join(body)}</tbody></table></div></section>')
+
+
+def page_viewer(editions):
+    count = max(len(e["pages"]) for e in editions)
+    if not count:
+        return "<section><h2>Edition comparison</h2><p>No page previews rendered.</p></section>"
+    options, thumbs, spreads = [], [], []
+    for i in range(count):
+        number = i + 1
+        options.append(f'<option value="{i}">{number}</option>')
+        columns = []
+        thumbnail = None
+        for edition in editions:
+            label = f'{edition["id"]} · Page {number}'
+            if i < len(edition["pages"]):
+                path = edition["pages"][i]
+                thumbnail = thumbnail or path
+                content = zoom_image(path, label)
+            else:
+                content = '<p>No corresponding page</p>'
+            columns.append(f'<figure><figcaption>{display(label)}</figcaption>{content}</figure>')
+        thumbs.append(f'<button class="thumb" data-page="{i}" aria-label="Page {number}">'
+                      f'<img src="{quote(thumbnail)}" loading="lazy" alt="">{number}</button>')
+        hidden = " hidden" if i else ""
+        spreads.append(f'<div class="spread"{hidden}>{"".join(columns)}</div>')
+    return ('<section id="viewer"><h2>Edition comparison</h2><div class="tools">'
+            '<button id="prev">Previous</button><label>Page <select id="page">'
+            + ''.join(options) + '</select></label><button id="next">Next</button></div>'
+            + '<div class="thumbs">' + ''.join(thumbs) + '</div>' + ''.join(spreads) + '</section>')
+
+
+def gallery(final, report):
+    editions, claims = report["editions"], report["claims"]
+    blind = (f'Enabled · {report["blind_pattern_count"]} configured patterns'
+             if report["double_blind_enabled"] else "Disabled")
+    parts = ['<h1>Manuscript review</h1><section><h2>Build checks</h2><div class="cards">',
+             '<article><h3>Evidence bindings</h3>Verified against Git</article>',
+             f'<article><h3>Double-blind checks</h3>{blind}</article>']
+    for e in editions:
+        parts.append(f'<article><h3>{display(e["id"])}</h3>Body pages · {display(e["body_pages"])}<br>'
+                     f'Total pages · {display(e["total_pages"])}<br>Maximum overfull · {display(e["max_overfull_pt"])} pt</article>')
+    cited, orphan = report["cited_keys"], report["orphan_bib_keys"]
+    bib = ('No bibliography supplied' if orphan is None else
+           f'{report["bib_entry_count"]} entries · {len(orphan)} orphan<br>Orphan keys · {display(", ".join(orphan) or "None")}')
+    parts.append(f'<article><h3>Bibliography</h3>{bib}<br>{len(cited)} cited · {display(", ".join(cited) or "None")}</article>')
+    parts.append('<article><h3>Claim tiers</h3>')
+    for tier, count in Counter(c["claim_tier"] for c in claims).items():
+        parts.append(f'<label>{display(tier)} · {count}/{len(claims)} '
+                     f'<progress value="{count}" max="{len(claims)}"></progress></label>')
+    parts.extend(['</article></div></section>', page_viewer(editions), '<section><h2>Figures</h2><div class="cards">'])
+    for m in report["media_previews"]:
+        label = m["caption"] or m["figure_id"] or m["png"]
+        refs = '<br>'.join(f'{display(k)} · <code>{display(v)}</code>' for k, v in m["source_artifact_sha256"].items())
+        parts.append(f'<figure>{zoom_image(m["png"], label)}<figcaption><b>{display(m["figure_id"])}</b> · '
+                     f'{display(m["caption"])}<br>{m["width"]} × {m["height"]} px<br>Source SHA-256 · '
+                     f'{refs or "Unavailable"}</figcaption></figure>')
+    parts.append('</div></section>')
+    rows = []
+    sources = {s["id"]: s for s in report["sources"]}
+    for b in report["metrics"]:
+        s = sources[b["artifact"]]
+        ref = f'{s["id"]} · {s["repo_name"]}/{s["path"]}@{s["commit"]}#{b["pointer"]}'
+        rows.append(("Raw", ["\\" + b["macro"], b["name"], ref, b["raw"], b["formatted"]]))
+    for b in report["derived_metrics"]:
+        operands = ", ".join(f'{k} = {v}' for k, v in b["operands"].items())
+        rows.append(("Derived", ["\\" + b["macro"], "Derived", b["formula"] + " · " + operands,
+                                 b["value"], b["formatted"]]))
+    parts.append(review_table("Numeric bindings", ["Macro", "Metric", "Source or formula", "Value", "Formatted"], rows))
+    rows = [(c["claim_tier"], [c["claim_id"], c["type"], c["claim_tier"], c["statement"],
+                               ", ".join(e["ref"] for e in c["evidence"])]) for c in claims]
+    parts.append(review_table("Claim warrants", ["Claim", "Type", "Tier", "Statement", "Evidence references"], rows))
+    template = Path(__file__).with_name("review.html").read_text(encoding="utf-8")
+    (final / "visual_gallery.html").write_text(template.replace("<!--review-->", "\n".join(parts)), encoding="utf-8")
 
 
 def render_paper(ws, manifest, verified, renderer):
@@ -129,14 +205,24 @@ def render_paper(ws, manifest, verified, renderer):
             with tempfile.TemporaryDirectory(dir=tmp) as isolated:
                 outputs.append(edition(Path(isolated), final, key, version["paper"],
                                        version.get("renderer", renderer), manifest, verified))
-        if manifest.get("layout_qa", {}).get("emit_visual_gallery"):
-            gallery(final, manifest, verified, outputs)
         (final / "metrics.tex").write_text(verified["metrics_tex"])
         (final / "paper.tex").write_bytes(verified["files"][manifest["paper"]])
         provenance = {k: v for k, v in verified.items() if k not in {"files", "metrics_tex"}}
-        provenance.update(clean_compilation=True, editions=outputs,
+        media = media_records(manifest, verified)
+        blind = manifest.get("double_blind", {})
+        provenance.update(clean_compilation=True, editions=outputs, media_previews=media,
+                          double_blind_enabled=bool(blind.get("enabled")),
+                          blind_pattern_count=len(blind.get("forbid_patterns", [])),
                           pdf_sha256=digest((final / "paper.pdf").read_bytes()),
                           tex_sha256=digest((final / "paper.tex").read_bytes()))
+        if manifest.get("layout_qa", {}).get("emit_visual_gallery"):
+            for item, record in zip(manifest.get("media_previews", []), media):
+                target = final / record["png"]
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(verified["files"][item["png"]])
+            index = {"media": media, "editions": outputs, "claims": verified["claims"], "sources": verified["sources"]}
+            (final / "media_manifest.json").write_text(json.dumps(index, indent=2, ensure_ascii=False))
+            gallery(final, provenance)
         provenance["export_sha256"] = {
             p.relative_to(final).as_posix(): digest(p.read_bytes())
             for p in final.rglob("*") if p.is_file() and p != final / "paper.tex"

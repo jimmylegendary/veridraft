@@ -191,7 +191,7 @@ def compile_paper(path, cfg, sync_out=None, submission_ready=False):
         raise ValueError("expected public target in paper-spec@1")
     for key, settings in ((spec, ("ai_assisted",)),
                           (spec.get("double_blind", {}), ("enabled",)),
-                          (spec.get("layout_qa", {}), ("render_pages_png", "emit_visual_gallery"))):
+                          (spec.get("layout_qa", {}), ("render_pages_png", "emit_visual_gallery", "forbid_orphan_cites"))):
         if any(type(key[setting]) is not bool for setting in settings if setting in key):
             raise ValueError("expected boolean paper-spec setting")
     if spec["venue"] not in {"asplos", "micro", "hpca", "isca", "mlsys"}:

@@ -9,7 +9,7 @@ from pathlib import Path
 from .prepared import numeric
 
 
-def derived_value(binding, raw):
+def derived_number(binding, raw):
     try:
         n = raw[binding["numerator"]]
         d = raw[binding["denominator"]]
@@ -22,10 +22,18 @@ def derived_value(binding, raw):
         value = numeric(operations[op](n, d) * numeric(binding.get("scale", 1)))
     except (KeyError, ZeroDivisionError) as exc:
         raise ValueError(f"invalid derived metric {binding['macro']}: {exc}") from exc
+    return value
+
+
+def derived_display(binding, value):
     digits = binding.get("digits", 2)
     if type(digits) is not int or not 0 <= digits <= 12:
         raise ValueError("derived metric precision out of bounds")
     return f"{value:.{digits}f}"
+
+
+def derived_value(binding, raw):
+    return derived_display(binding, derived_number(binding, raw))
 
 
 def blind_scan(text, blind, name):
@@ -88,10 +96,160 @@ def authored_text(entry, files, metrics):
 
 
 def usage(text):
-    citations = re.findall(r"\\cite[a-zA-Z*]*\s*(?:\[[^\]]*\]\s*)*\{([^}]+)\}", text)
-    return (set(re.findall(r"\\(VD[A-Za-z]+)", text)),
-            {k.strip() for keys in citations for k in keys.split(",")},
+    # Natbib and biblatex allow optional notes. Plural biblatex commands
+    # repeat the note/key group for each work cited by the same command.
+    group = r"\s*(?:\[[^\]]*\]\s*)*\{([^{}]+)\}"
+    commands = re.compile(r"\\((?:cite|autocite|parencite|textcite|footcite|smartcite|supercite|fullcite)"
+                          r"[a-zA-Z]*)(?:\*)?" + group, re.I)
+    next_group = re.compile(group)
+    cited = set()
+    for match in commands.finditer(text):
+        cited.update(k.strip() for k in match[2].split(","))
+        pos = match.end()
+        if match[1].lower().endswith("cites"):
+            while more := next_group.match(text, pos):
+                cited.update(k.strip() for k in more[1].split(","))
+                pos = more.end()
+    return (set(re.findall(r"\\(VD[A-Za-z]+)", text)), cited,
             set(re.findall(r"\\label\s*\{([^}]+)\}", text)))
+
+
+class _BibReader:
+    """Read a bibliography in source order, expanding string values at use sites."""
+
+    word = re.compile(r"""[^\s,={}()"#%@]+""")
+    trivia = re.compile(r"(?:\s+|%[^\n]*)*")
+
+    def __init__(self, name, data, strings, entries):
+        self.name, self.text = name, data
+        self.pos = 0
+        self.strings, self.entries = strings, entries
+
+    def error(self, reason):
+        line = self.text.count("\n", 0, self.pos) + 1
+        raise ValueError(f"{self.name}:{line}: {reason}")
+
+    def peek(self):
+        self.pos = self.trivia.match(self.text, self.pos).end()
+        return self.text[self.pos:self.pos + 1]
+
+    def take(self, token):
+        if self.peek() != token:
+            self.error(f"expected {token!r}")
+        self.pos += 1
+
+    def token(self):
+        self.peek()
+        match = self.word.match(self.text, self.pos)
+        if not match:
+            self.error("expected bibliography token")
+        self.pos = match.end()
+        return match[0]
+
+    def literal(self, opening, closing):
+        start = self.pos
+        stack = [closing]
+        while self.pos < len(self.text):
+            c = self.text[self.pos]
+            self.pos += 1
+            if c == "\\":
+                self.pos += 1
+            elif c == stack[-1]:
+                stack.pop()
+                if not stack:
+                    return self.text[start:self.pos - 1]
+            elif c == "{":
+                stack.append("}")
+            elif c == "(" and opening == "(" and stack[-1] == ")":
+                stack.append(")")
+            elif c == "}" and stack[-1] == '"':
+                self.error("unbalanced brace in quoted value")
+        self.error("unterminated bibliography literal")
+
+    def value(self):
+        parts = []
+        while True:
+            c = self.peek()
+            if c in ('"', "{"):
+                self.pos += 1
+                parts.append(self.literal(c, "}" if c == "{" else c))
+            else:
+                atom = self.token()
+                if atom.isdigit():
+                    parts.append(atom)
+                elif atom.lower() in self.strings:
+                    parts.append(self.strings[atom.lower()])
+                else:
+                    self.error(f"undefined bibliography string {atom}")
+            if self.peek() != "#":
+                return "".join(parts)
+            self.take("#")
+
+    def parse(self):
+        while self.peek():
+            self.take("@")
+            kind = self.token().lower()
+            opening = self.peek()
+            if opening not in ("{", "("):
+                self.error("expected bibliography entry delimiter")
+            self.pos += 1
+            close = "}" if opening == "{" else ")"
+            if kind == "comment":
+                self.literal(opening, close)
+                continue
+            if kind == "preamble":
+                self.value()
+            elif kind == "string":
+                field = self.token().lower()
+                self.take("=")
+                self.strings[field] = self.value()
+            else:
+                key = self.token()
+                if key in self.entries:
+                    self.error(f"duplicate citation key {key}")
+                fields = self.entries[key] = {}
+                while self.peek() == ",":
+                    self.take(",")
+                    if self.peek() == close:
+                        break
+                    field = self.token().lower()
+                    if field in fields:
+                        self.error(f"duplicate bibliography field {field}")
+                    self.take("=")
+                    fields[field] = self.value()
+            if self.peek() == ",":
+                self.take(",")
+            self.take(close)
+
+
+def bibliography_qa(files, cited, layout):
+    strict = layout.get("forbid_orphan_cites", False)
+    if type(strict) is not bool:
+        raise ValueError("forbid_orphan_cites must be boolean")
+    names = [name for name in files if Path(name).suffix.lower() == ".bib"]
+    if not names:
+        return {"bib_entry_count": None, "cited_keys": sorted(cited), "orphan_bib_keys": None}
+    entries = {}
+    strings = dict(zip("jan feb mar apr may jun jul aug sep oct nov dec".split(),
+                       "January February March April May June July August September October November December".split()))
+    for name in names:
+        _BibReader(name, files[name].decode(), strings, entries).parse()
+    venues = "booktitle journal howpublished eprint archiveprefix school institution publisher techreport note".split()
+    for key in sorted(cited):
+        if key not in entries:
+            raise ValueError(f"undefined citation key {key}")
+        fields = {k: v.translate(str.maketrans("", "", "{}")).strip() for k, v in entries[key].items()}
+        for field in ("author", "title", "year"):
+            if not fields.get(field):
+                raise ValueError(f"missing {field} for citation {key}")
+        if not any(fields.get(field) for field in venues):
+            raise ValueError(f"missing venue for citation {key}")
+        if any(re.search(r"\b(?:TODO|TBD|PLACEHOLDER)\b", v, re.I) for v in entries[key].values()):
+            raise ValueError(f"placeholder in citation {key}")
+    orphans = sorted(entries.keys() - cited)
+    if strict and orphans:
+        raise ValueError(f"orphan bibliography keys: {', '.join(orphans)}")
+    return {"bib_entry_count": len(entries), "cited_keys": sorted(cited), "orphan_bib_keys": orphans}
 
 
 def check_sources(manifest, files):
@@ -108,6 +266,7 @@ def check_sources(manifest, files):
         if reference is not None and used != reference:
             raise ValueError(f"variant macro/citation/label usage differs: {entry}")
         reference = used
+    return bibliography_qa(files, reference[1], manifest.get("layout_qa", {}))
 
 
 def pdf_text(path):
@@ -130,23 +289,24 @@ def check_pdf(pdf, manifest):
     blind_scan(text, blind, pdf.name)
     if manifest.get("ai_assisted"):
         disclosure(text, pdf.name)
-    if blind.get("enabled"):
-        total = len(pages)
-        # Without form feeds the fallback extractor cannot establish pagination.
-        if not shutil.which("pdftotext") and any(blind.get(k) for k in ("max_body_pages", "max_total_pages")):
-            raise RuntimeError("pdftotext required for page limits")
-        body = total
+    total = body = None
+    if shutil.which("pdftotext"):
+        total = body = len(pages)
         for index, page in enumerate(pages):
             heading = re.search(r"(?im)^[ \t]*(?:\d+\.?\s+)?(?:References|참고\s*문헌)[ \t]*$", page)
             if heading:
                 body = index + int(bool(page[:heading.start()].strip()))
                 break
+    if blind.get("enabled"):
         for key, actual in (("max_body_pages", body), ("max_total_pages", total)):
-            if blind.get(key) is not None and actual > blind[key]:
-                raise ValueError(f"{pdf.name} exceeds {key}: {actual}")
+            if blind.get(key) is not None:
+                if actual is None:
+                    raise RuntimeError("pdftotext required for page limits")
+                if actual > blind[key]:
+                    raise ValueError(f"{pdf.name} exceeds {key}: {actual}")
     if re.search(r"\[\s*\?\s*\]", text):
         raise ValueError("undefined citation in PDF")
-    return len(pages)
+    return body, total
 
 
 def check_log(text, threshold):
@@ -177,6 +337,9 @@ def png_metadata(data):
         if len(crc) != 4 or zlib.crc32(chunk) != int.from_bytes(crc, "big"):
             raise ValueError("invalid PNG checksum")
         tags.append(kind)
+        if kind == b"IHDR" and (size != 13 or not int.from_bytes(payload[:4], "big")
+                                or not int.from_bytes(payload[4:8], "big")):
+            raise ValueError("invalid PNG dimensions")
         if kind in (b"tEXt", b"zTXt", b"iTXt"):
             key, value = payload.split(b"\0", 1)
             strings.append(key.decode("latin1"))

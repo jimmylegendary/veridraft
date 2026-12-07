@@ -229,3 +229,18 @@ host agent MUST honor them on the writing call:
 - `scripts/extract_metrics.py` — markdown tables in experimental_log → JSON
 - `scripts/latex_sanity.py` — unmatched braces, env mismatches, specials
 - `scripts/orphan_cite_gate.py` — every `\cite{KEY}` exists in refs.bib
+
+### Prepared-paper evidence review
+
+Build the related-work capability table with cited works as rows and precisely
+defined capabilities as columns. Cite the passage supporting each comparison.
+Distinguish an unreported capability from a documented absence.
+
+For each quantitative equation, trace the operand macros to artifact pointers
+and check the operation, scaling, units and displayed precision against the
+derived binding. Check both editions in the gallery. Read each claim statement
+beside its evidence references and tier before translating its conclusion.
+
+Check the v0.4.1 bibliography report for unused keys. Every cited record needs
+an author, title, year and venue-bearing field. Resolve placeholder text and
+enable the strict orphan check once all intended references appear in the body.

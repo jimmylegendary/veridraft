@@ -20,6 +20,15 @@ class UngatedClaimError(RuntimeError):
     """Raised if assembly is attempted with a claim that did not pass the gate."""
 
 
+def claim_record(claim: Claim) -> dict:
+    return {
+        "claim_id": claim.claim_id, "type": claim.type.value,
+        "statement": claim.statement, "claim_tier": claim.claim_tier,
+        "evidence": [{"kind": ref.kind.value, "ref": ref.ref}
+                     for ref in claim.admissible_evidence()],
+    }
+
+
 def assemble_inputs(
     workspace_dir: str,
     claims: list[Claim],
@@ -55,7 +64,7 @@ def assemble_inputs(
     evidence_manifest = {
         "schema": "assembled-evidence@1",
         "claim_ids": [c.claim_id for c in claims],
-        "claims": [{"claim_id": c.claim_id, "claim_tier": c.claim_tier, "evidence": [{"kind": e.kind.value, "ref": e.ref} for e in c.admissible_evidence()]} for c in claims],
+        "claims": [claim_record(c) for c in claims],
         "results": [{"result_id": r.result_id, "metrics": r.metrics} for r in results if r.result_id in cited_results],
         "input_sha256": {name: hashlib.sha256((inputs / name).read_bytes()).hexdigest() for name in ["idea.md", "experimental_log.md", "template.tex", "conference_guidelines.md"]},
     }

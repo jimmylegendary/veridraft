@@ -305,7 +305,11 @@ class Harness:
             for row in envelope.get("claims", []):
                 row.setdefault("claim_tier", "empirical_measured")
             current_claims = [self.ledger.get_claim(cid) for cid in assembled]
-            expected_claims = [{"claim_id": c.claim_id, "claim_tier": c.claim_tier, "evidence": [{"kind": e.kind.value, "ref": e.ref} for e in c.admissible_evidence()]} for c in current_claims if c]
+            expected_claims = [assemble_mod.claim_record(c) for c in current_claims if c]
+            # Older envelopes omit the display fields. Compare every supplied value.
+            for row, expected in zip(envelope.get("claims", []), expected_claims):
+                for key in ("type", "statement"):
+                    row.setdefault(key, expected[key])
             cited = {rid for c in current_claims if c for rid in c.result_refs}
             expected_results = [{"result_id": r.result_id, "metrics": r.metrics} for r in self.ledger.get_results(bundle_id) if r.result_id in cited]
             if envelope.get("claim_ids") != assembled or envelope.get("claims") != expected_claims or envelope.get("results") != expected_results:

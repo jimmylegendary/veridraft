@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "veridraft"
-version = "0.4.0"
+version = "0.4.1"
 description = "Veridraft — Paper & Patent Writing Harness (v1 vertical slice)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,4 +30,4 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-veridraft = ["profiles/*.json", "schema/*.cue", "venues.json", "scripts/*.py", "detector_calibration.json"]
+veridraft = ["core/review.html", "profiles/*.json", "schema/*.cue", "venues.json", "scripts/*.py", "detector_calibration.json"]

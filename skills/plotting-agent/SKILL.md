@@ -176,3 +176,16 @@ have no pre-existing counterpart.
 - `scripts/render_matplotlib.py` — render a JSON plot spec → PNG (matplotlib fallback)
 - `scripts/render_diagram.py` — render a JSON diagram spec → PNG (matplotlib fallback)
 - `scripts/paperbanana_render.py` — **NEW** PaperBanana backbone wrapper (reads `PAPERBANANA_PATH` from env)
+
+### Multi-panel physical regimes
+
+Group observed operating conditions into panels using the same units and scales
+where comparison is meaningful. Label each observation window, sample count
+and denominator. Mark missing combinations explicitly and distinguish measured
+samples from analytical estimates. Show component errors alongside a total
+when signed errors can cancel.
+
+For v0.4.1, supply each preview's stable identifier in the figure_id field,
+its full caption and the source_artifacts IDs used to draw it. Check the source
+digest and pixel dimensions in the offline board, then open the synchronized
+page views to inspect both editions at reading size.

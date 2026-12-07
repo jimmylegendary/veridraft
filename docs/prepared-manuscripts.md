@@ -93,3 +93,34 @@ offline and compare the complete pages side by side. Inspect figure labels,
 legends, clipping, overlaps, anonymity and translated captions visually.
 The text and layout checks complement this review. They cannot identify names
 drawn into image pixels or establish that two plot renderings mean the same thing.
+
+## Offline evidence review in v0.4.1
+
+The gallery and prepared provenance share verified source values, formatted
+macros, derived operations and operands, claim warrants and per-edition layout
+measurements. Body pages include a mixed body/references page. A measured
+maximum of zero means the compiler log contained no positive overfull box.
+Unavailable measurements and absent bibliographies are identified explicitly.
+
+Set the preview fields as in this example.
+
+~~~json
+{"figure_id":"duration","caption":"Intervals by operating condition","pdf":"fig/duration.pdf",
+ "png":"fig/duration.png","source_artifacts":["data"]}
+~~~
+
+The caption falls back to the older title field. The source digest identifies
+the committed data used to draw the figure. The preview PDF and PNG have their
+own digests. Compare editions by page number and enlarge any page or figure.
+Search the binding and claim tables or filter by binding kind and claim tier.
+
+The bibliography check reads the expanded manuscript body. With supplied BibTeX
+files it rejects duplicate keys, undefined cited keys, malformed entries and
+standalone TODO, TBD or PLACEHOLDER tokens in any field of a cited entry.
+Each cited record requires nonempty author, title and year fields and at least
+one of booktitle, journal, howpublished, eprint, archiveprefix, school,
+institution, publisher, techreport or note. The reader accepts braced or quoted
+values, nested braces, numeric literals, previously defined strings and value
+concatenation. Delimited comments and preambles do not count as records.
+Unused records appear in orphan_bib_keys. Set layout_qa.forbid_orphan_cites
+to true to require every supplied record to be cited.

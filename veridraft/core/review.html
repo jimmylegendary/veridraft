@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manuscript review · Veridraft</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #172d39; background: #f5f6f3; font: 1rem/1.5 system-ui,sans-serif }
+main { max-width: 96rem; margin: auto; padding: clamp(1rem, 3vw, 3rem) }
+h1, h2 { font-family: Georgia, serif; line-height: 1.15 }
+h1 { font-size: clamp(2rem, 5vw, 3.5rem); margin: 0 }
+h3 { font-size: 1rem; margin: 0 0 .4rem }
+section { margin-top: 2rem; border-top: 1px solid #9caea9 }
+.cards, .spread { display: grid; gap: .8rem }
+.cards { grid-template-columns: repeat(auto-fit, minmax(min(16rem,100%),1fr)) }
+.spread { grid-auto-flow: column; grid-auto-columns: minmax(min(16rem,80vw),1fr); overflow-x: auto }
+article, figure { margin: 0; padding: .9rem; background: white; border: 1px solid #cbd4d0; overflow-wrap: anywhere }
+figcaption { margin: .4rem 0 }
+label, progress { display: block }
+progress { width: 100%; accent-color: #257066 }
+button, input, select { font: inherit; padding: .3rem .6rem; border: 1px solid #839a94; border-radius: .25rem; background: white; color: inherit }
+button { cursor: pointer }
+button:disabled { opacity: .5; cursor: default }
+.tools, .thumbs { display: flex; gap: .6rem; align-items: center; margin: .7rem 0 }
+.tools { flex-wrap: wrap }
+.thumbs, .scroll { overflow-x: auto }
+.thumb img { display: block; height: 3.4rem }
+.thumb[aria-current=true] { outline: 2px solid #257066; outline-offset: -2px }
+.zoom { width: 100%; padding: 0; border: 0; cursor: zoom-in }
+.zoom img { width: 100%; height: auto; display: block }
+table { border-collapse: collapse; width: 100%; background: white }
+th, td { padding: .6rem; text-align: left; border-bottom: 1px solid #cbd4d0; vertical-align: top; overflow-wrap: anywhere }
+th { color: white; background: #24473f }
+dialog { max-width: 96vw; max-height: 96vh; padding: .8rem; border: 0 }
+dialog::backdrop { background: #102623d9 }
+dialog img { display: block; max-width: 100%; height: auto }
+dialog button { position: sticky; top: 0 }
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<main><!--review--></main>
+<dialog id="lightbox" aria-label="Enlarged preview"><form method="dialog"><button autofocus>Close</button></form><img alt=""></dialog>
+<script>
+const page = document.querySelector('#page');
+if (page) {
+  const spreads = document.querySelectorAll('.spread');
+  const thumbs = document.querySelectorAll('.thumb');
+  const prev = document.querySelector('#prev');
+  const next = document.querySelector('#next');
+  function selectPage(index) {
+    page.selectedIndex = index;
+    spreads.forEach((spread, i) => { spread.hidden = i !== index });
+    thumbs.forEach((thumb, i) => thumb.setAttribute('aria-current', String(i === index)));
+    prev.disabled = index === 0;
+    next.disabled = index === spreads.length - 1;
+  }
+  page.onchange = () => selectPage(page.selectedIndex);
+  prev.onclick = () => selectPage(page.selectedIndex - 1);
+  next.onclick = () => selectPage(page.selectedIndex + 1);
+  thumbs.forEach(thumb => { thumb.onclick = () => selectPage(Number(thumb.dataset.page)) });
+  selectPage(0);
+}
+const dialog = document.querySelector('#lightbox');
+document.querySelectorAll('.zoom').forEach(button => {
+  button.onclick = () => {
+    const source = button.querySelector('img');
+    const enlarged = dialog.querySelector('img');
+    enlarged.src = source.src;
+    enlarged.alt = source.alt;
+    dialog.showModal();
+  };
+});
+document.querySelectorAll('.review').forEach(section => {
+  const input = section.querySelector('input');
+  const filter = section.querySelector('select');
+  function search() {
+    const term = input.value.trim().toLowerCase();
+    let count = 0;
+    section.querySelectorAll('tbody tr').forEach(row => {
+      row.hidden = (filter.value && filter.value !== row.dataset.kind) || !row.textContent.toLowerCase().includes(term);
+      if (!row.hidden) count++;
+    });
+    section.querySelector('output').textContent = count + ' rows';
+  }
+  input.oninput = search;
+  filter.onchange = search;
+});
+</script>
+</body>
+</html>

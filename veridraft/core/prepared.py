@@ -184,14 +184,14 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
     }
     lines, macros = [], set()
     raw = {}
+    metric_rows = []
     for binding in m["metrics"]:
         macro = binding["macro"]
         if not re.fullmatch(r"VD[A-Za-z]+", macro) or macro in macros:
             raise ValueError("invalid/duplicate metric macro")
         macros.add(macro)
-        actual = numeric(
-            pointer(json.loads(blobs[binding["artifact"]]), binding["pointer"])
-        )
+        source_value = pointer(json.loads(blobs[binding["artifact"]]), binding["pointer"])
+        actual = numeric(source_value)
         raw[macro] = actual
         expected = numeric(metrics[binding["result_id"], binding["name"]])
         if actual != expected:
@@ -202,30 +202,43 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         formatted = f"{actual * scale:.{digits}f}"
         if not math.isfinite(actual * scale):
             raise ValueError("scaled metric is not finite")
+        row = {k: binding[k] for k in ("macro", "name", "artifact", "pointer", "result_id", "scale", "digits", "unit") if k in binding}
+        metric_rows.append(dict(row, raw=source_value, formatted=formatted))
         lines.append(f"\\newcommand{{\\{macro}}}{{{formatted}}}")
     if not lines:
         raise ValueError("prepared paper needs numeric result bindings")
-    extra = {}
-    if m["schema"] == "prepared-paper@2":
-        from .paper_qa import derived_value, check_sources
+    from .paper_qa import authored_text, bibliography_qa, check_sources, derived_display, derived_number, usage
 
+    extra = {}
+    derived_rows = []
+    if m["schema"] == "prepared-paper@2":
+        extra["render_manifest"] = m
+        extra.update(check_sources(m, files))
         for binding in m.get("derived_metrics", []):
             macro = binding["macro"]
             if not re.fullmatch(r"VD[A-Za-z]+", macro) or macro in macros:
                 raise ValueError("invalid/duplicate derived metric macro")
             macros.add(macro)
-            value = derived_value(binding, raw)
-            lines.append(f"\\newcommand{{\\{macro}}}{{{value}}}")
-        check_sources(m, files)
-        extra = {
-            "render_manifest": m,
-            "sources": [{"id": a["id"], "repo_name": Path(a["repo"]).name,
-                         "path": a["path"], "commit": a["commit"]} for a in m["artifacts"]],
-            "metrics": m["metrics"], "derived_metrics": m.get("derived_metrics", []),
-            "claims": [{"claim_id": c["claim_id"], "claim_tier": c["claim_tier"]} for c in e["claims"]],
-        }
+            value = derived_number(binding, raw)
+            formatted = derived_display(binding, value)
+            op, left, right = (binding[k] for k in ("op", "numerator", "denominator"))
+            scale = binding.get("scale", 1)
+            row = {k: binding[k] for k in ("macro", "op", "numerator", "denominator", "scale", "digits") if k in binding}
+            derived_rows.append(dict(row, formula=f"{op}({left}, {right}) × {scale}",
+                                     operands={left: raw[left], right: raw[right]},
+                                     value=value, formatted=formatted))
+            lines.append(f"\\newcommand{{\\{macro}}}{{{formatted}}}")
+    elif any(Path(name).suffix.lower() == ".bib" for name in files):
+        cited = usage(authored_text(m["paper"], files, metrics_name))[1]
+        extra.update(bibliography_qa(files, cited, m.get("layout_qa", {})))
+    sources_public = [{"id": a["id"], "repo_name": Path(a["repo"]).name,
+                       "path": a["path"], "commit": a["commit"], "sha256": a["sha256"]}
+                      for a in m["artifacts"]]
     return {
         **extra,
+        "metrics": metric_rows, "derived_metrics": derived_rows, "sources": sources_public,
+        "claims": [{k: c.get(k) for k in ("claim_id", "claim_tier", "type", "statement", "evidence")}
+                   for c in e["claims"]],
         "files": files,
         "metrics_name": metrics_name,
         "metrics_tex": "\n".join(lines) + "\n",
