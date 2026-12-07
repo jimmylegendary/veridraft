@@ -159,7 +159,9 @@ def gallery(final, report):
     cited, orphan = report["cited_keys"], report["orphan_bib_keys"]
     bib = ('No bibliography supplied' if orphan is None else
            f'{report["bib_entry_count"]} entries · {len(orphan)} orphan<br>Orphan keys · {display(", ".join(orphan) or "None")}')
-    parts.append(f'<article><h3>Bibliography</h3>{bib}<br>{len(cited)} cited · {display(", ".join(cited) or "None")}</article>')
+    parts.append(f'<article><h3>Bibliography</h3>{bib}<br>{len(cited)} cited'
+                 f'<div class="vd-bib-scroll" style="max-height:170px;overflow-y:auto">'
+                 f'{display(", ".join(cited) or "None")}</div></article>')
     parts.append('<article><h3>Claim tiers</h3>')
     for tier, count in Counter(c["claim_tier"] for c in claims).items():
         parts.append(f'<label>{display(tier)} · {count}/{len(claims)} '

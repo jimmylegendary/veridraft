@@ -124,3 +124,138 @@ values, nested braces, numeric literals, previously defined strings and value
 concatenation. Delimited comments and preambles do not count as records.
 Unused records appear in orphan_bib_keys. Set layout_qa.forbid_orphan_cites
 to true to require every supplied record to be cited.
+
+## Progressive guides (v0.5.0)
+
+A guide uses the same Git evidence and derived arithmetic as a prepared manuscript.
+The guide compiler reads the following JSON contract. The full build needs
+`site_root` and at least one edition. The metrics bootstrap reads only the schema,
+artifact and metric bindings, optional TeX path, and forbidden patterns.
+
+~~~json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema", "artifacts", "metrics", "site_root", "editions"],
+  "properties": {
+    "schema": {"const": "guide-spec@1"},
+    "site_root": {"type": "string"},
+    "artifacts": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+    "metrics": {"type": "array", "items": {"$ref": "#/$defs/raw"}},
+    "derived_metrics": {"type": "array", "items": {"$ref": "#/$defs/derived"}},
+    "metrics_tex": {"type": "string", "pattern": "\\.tex$"},
+    "code_refs": {"type": "array", "items": {"allOf": [
+      {"$ref": "#/$defs/source"},
+      {"type": "object", "required": ["symbols"], "properties": {
+        "symbols": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      }}
+    ]}},
+    "required_zoom_levels": {"type": "array", "minItems": 1,
+      "items": {"enum": ["Z0", "Z1", "Z2", "Z3"]}, "default": ["Z0", "Z1", "Z2", "Z3"]},
+    "editions": {"type": "array", "minItems": 1, "items": {"type": "object",
+      "required": ["id", "entry"], "properties": {
+        "id": {"$ref": "#/$defs/id"}, "entry": {"type": "string"},
+        "pages": {"type": "array", "items": {"type": "string"}},
+        "require_metric_parity": {"type": "boolean", "default": true},
+        "require_code_ref_parity": {"type": "boolean", "default": true}
+      }}},
+    "deliverables": {"type": "array", "items": {"type": "object",
+      "required": ["id", "kind", "path"], "properties": {
+        "id": {"$ref": "#/$defs/id"}, "kind": {"enum": ["pdf", "pptx"]}, "path": {"type": "string"},
+        "min_pages": {"type": "integer", "minimum": 1, "default": 1},
+        "min_slides": {"type": "integer", "minimum": 1, "default": 1}
+      }}},
+    "forbid_patterns": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$"},
+    "macro": {"type": "string", "pattern": "^VD[A-Za-z]+$"},
+    "source": {"type": "object", "required": ["id", "repo", "commit", "path"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "repo": {"type": "string"},
+        "commit": {"type": "string", "pattern": "^(HEAD|[a-fA-F0-9]{40})$"}, "path": {"type": "string"}}},
+    "binding": {"type": "object", "required": ["macro"],
+      "properties": {"macro": {"$ref": "#/$defs/macro"}, "scale": {"type": "number", "default": 1},
+        "digits": {"type": "integer", "minimum": 0, "maximum": 12}, "unit": {"type": "string", "default": ""}}},
+    "raw": {"allOf": [{"$ref": "#/$defs/binding"}, {"type": "object",
+      "required": ["artifact", "pointer"], "properties": {"artifact": {"$ref": "#/$defs/id"},
+        "pointer": {"type": "string"}, "digits": {"default": 3}}}]},
+    "derived": {"allOf": [{"$ref": "#/$defs/binding"}, {"type": "object",
+      "required": ["op", "numerator", "denominator"], "properties": {
+        "op": {"enum": ["ratio", "diff", "sum", "product", "abs_diff", "pct_reduction"]},
+        "numerator": {"$ref": "#/$defs/macro"}, "denominator": {"$ref": "#/$defs/macro"},
+        "digits": {"default": 2}
+      }}]}
+  }
+}
+~~~
+
+IDs are unique within each collection. Raw and derived bindings share one macro
+namespace. A relative repository or site root resolves from the spec directory.
+Source paths are repository-relative. Edition entries, pages and downloads are
+site-relative. Place build outputs outside the publication tree during assembly.
+
+~~~json
+{
+  "schema": "guide-spec@1",
+  "site_root": "public",
+  "artifacts": [{"id":"sample","repo":".","commit":"HEAD","path":"data/sample.json"}],
+  "metrics": [
+    {"macro":"VDBefore","artifact":"sample","pointer":"/before"},
+    {"macro":"VDAfter","artifact":"sample","pointer":"/after"}
+  ],
+  "derived_metrics": [{"macro":"VDChange","op":"pct_reduction","numerator":"VDBefore",
+    "denominator":"VDAfter","unit":"%"}],
+  "metrics_tex": "tex/metrics.tex",
+  "code_refs": [{"id":"reader","repo":".","commit":"HEAD","path":"src/reader.py","symbols":["read_sample"]}],
+  "required_zoom_levels": ["Z0","Z1","Z2","Z3"],
+  "editions": [
+    {"id":"en","entry":"index.html","pages":["detail.html"]},
+    {"id":"fr","entry":"fr/index.html","require_metric_parity":true,"require_code_ref_parity":true}
+  ],
+  "deliverables": [
+    {"id":"book","kind":"pdf","path":"downloads/book.pdf","min_pages":1},
+    {"id":"deck","kind":"pptx","path":"downloads/deck.pptx","min_slides":2}
+  ],
+  "forbid_patterns": ["/srv/synthetic-leak"]
+}
+~~~
+
+1. Generate the metric inputs for the site, paper and slides.
+
+   ~~~sh
+   python3 -m veridraft compile-guide guide.json --data-dir build/bootstrap --worktree --emit-metrics-only
+   ~~~
+
+   With `{"before":20,"after":15}`, the `VDChange` entry in `metrics.json` is
+   `{"value":25.0,"formatted":"25.00","unit":"%"}`. TeX macros contain the formatted
+   number. Derived operations use the unscaled, unrounded raw operands. Percentage
+   reduction computes `100 * (numerator - denominator) / numerator`. Each binding
+   applies its own scale before formatting.
+
+2. Build the editions and downloads from those files, commit the inputs referenced
+   by `HEAD`, and check the assembled site.
+
+   ~~~sh
+   python3 -m veridraft compile-guide guide.json --data-dir build/review --sync-out build/export
+   ~~~
+
+The full command writes `metrics.json`, the configured TeX file,
+`guide_provenance.json` and a self-contained `guide_gallery.html` to both output
+directories. Pinned commits always supply Git blobs. With `HEAD`, the default
+checks the working file against the resolved commit. A full `--worktree` build
+reads current bytes for `HEAD` and labels the review `"sealed": false`. Sealing
+covers the declared evidence and code inputs. Site files are inspected as built.
+
+Across each edition's entry and pages, mark levels with `data-zoom="Z0"` through
+`Z3`. A transition such as `data-zoom-next="detail.html#method"` inherits the
+enclosing level and must reach a deeper element. Use relative URLs for assets
+and local navigation. Display metrics with markup such as
+`<span data-vd="VDChange">25.00 %</span>` and cite registered code IDs with
+`data-code-ref="reader"`. Participating editions must use equal sets of metric
+and code IDs. Each parity flag defaults to true and opts its edition into the
+corresponding comparison.
+
+The public-file sweep includes unlisted site files, PNG text chunks, XML and
+relationships inside slide decks, and PDF page text and metadata. PDF checks
+require the Poppler commands `pdftotext` and `pdfinfo`. Each forbidden pattern
+uses Python regular expression syntax.

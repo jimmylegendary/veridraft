@@ -134,7 +134,7 @@ def directory_lock(directory):
         os.close(fd)
 
 
-def sync_files(final, paths, out):
+def sync_files(final, paths, out, *, prune_paper=True):
     out.mkdir(parents=True, exist_ok=True)
     out = out.resolve()
     # Only prune previously exported bytes. Preserve unrelated files in a shared destination.
@@ -143,7 +143,7 @@ def sync_files(final, paths, out):
         current = {source.relative_to(final) for source in paths}
         previous = out / "prepared_provenance.json"
         obsolete = set()
-        if previous.is_file() and not previous.is_symlink():
+        if prune_paper and previous.is_file() and not previous.is_symlink():
             previous_hashes = json.loads(previous.read_text()).get("export_sha256", {})
             for name, expected in previous_hashes.items():
                 rel = Path(name)

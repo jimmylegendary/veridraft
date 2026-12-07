@@ -431,11 +431,27 @@ def cmd_compile_paper(args) -> int:
     return 0
 
 
+def cmd_compile_guide(args) -> int:
+    from .core.compile_guide import compile_guide
+
+    data_dir = args.data_dir or HarnessConfig.load(args.config).data_dir
+    print(compile_guide(args.spec, data_dir, args.worktree, args.emit_metrics_only, args.sync_out))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="veridraft", description="Veridraft Paper & Patent Harness (v1 slice)")
     p.add_argument("--config", help="path to veridraft.config.json")
     p.add_argument("--data-dir", help="override data dir (default .veridraft)")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("compile-guide", help="verify a guide against its Git evidence and publish review files")
+    s.add_argument("spec")
+    s.add_argument("--data-dir", default=argparse.SUPPRESS)
+    s.add_argument("--sync-out")
+    s.add_argument("--worktree", action="store_true")
+    s.add_argument("--emit-metrics-only", action="store_true")
+    s.set_defaults(func=cmd_compile_guide)
 
     s = sub.add_parser("compile-paper", help="build and verify a declarative paper specification")
     s.add_argument("spec")
