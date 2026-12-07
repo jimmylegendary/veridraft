@@ -49,7 +49,20 @@ class PreparedLatexEngineAdapter:
 
     def draft(self, workspace: str) -> EngineOutput:
         ws = Path(workspace)
-        verified = validate_prepared(Path(self.config["manifest"]), ws / "inputs")
+        manifest_path = Path(self.config["manifest"])
+        verified = validate_prepared(manifest_path, ws / "inputs")
+        manifest = verified.pop("render_manifest", None)
+        if manifest is not None:
+            from ..core.paper_render import render_paper
+
+            renderer = self.config.get("renderer", "pdflatex")
+            provenance = render_paper(ws, manifest, verified, renderer)
+            return EngineOutput(
+                engine_adapter="prepared-latex", workspace_path=workspace,
+                paper_tex_path=str(ws / "final" / "paper.tex"),
+                paper_pdf_path=str(ws / "final" / "paper.pdf"),
+                scores={"renderer": renderer}, provenance=provenance)
+
         final = ws / "final"
         final.mkdir(parents=True, exist_ok=True)
         if not final.resolve().is_relative_to(ws.resolve()):

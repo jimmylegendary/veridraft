@@ -417,11 +417,32 @@ def cmd_run(args) -> int:
         h.close()
 
 
+def cmd_compile_paper(args) -> int:
+    from .core.compile_paper import compile_paper, PendingExperiment
+
+    cfg = HarnessConfig.load(args.config)
+    if args.data_dir:
+        cfg.data_dir = args.data_dir
+    try:
+        print(compile_paper(args.spec, cfg, args.sync_out, args.submission_ready))
+    except PendingExperiment as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="veridraft", description="Veridraft Paper & Patent Harness (v1 slice)")
     p.add_argument("--config", help="path to veridraft.config.json")
     p.add_argument("--data-dir", help="override data dir (default .veridraft)")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("compile-paper", help="build and verify a declarative paper specification")
+    s.add_argument("spec")
+    s.add_argument("--data-dir", default=argparse.SUPPRESS)
+    s.add_argument("--sync-out")
+    s.add_argument("--submission-ready", action="store_true")
+    s.set_defaults(func=cmd_compile_paper)
 
     s = sub.add_parser("import-bundle", help="import a CAW-02 bundle")
     s.add_argument("ref"); s.set_defaults(func=cmd_import)

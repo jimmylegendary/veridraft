@@ -28,6 +28,17 @@ finally caption.
   (300 DPI, sized to the requested aspect ratio)
 - `workspace/figures/captions.json` — `{figure_id: caption_text}` map
 
+## Prepared manuscript figures
+
+For `paper-spec@1`, render each plot or diagram twice from the same drawing and
+commit-bound data. Use a vector PDF for typesetting and a high-resolution PNG
+for review. Register the pair in `media_previews` with `title`, `pdf` and `png`
+relative to the manuscript root. Keep captions consistent with the claim tier.
+Enable `layout_qa.render_pages_png` and `layout_qa.emit_visual_gallery`, run
+`compile-paper`, then open `visual_gallery.html` offline. Compare each preview
+against its figure on every edition's rendered pages. Check axis labels, units,
+legends, captions, clipping, overlaps and identifying marks at reading size.
+
 ## Workflow
 
 ### Per figure (executed independently per `figure_id`)

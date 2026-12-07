@@ -22,3 +22,74 @@ This is mechanical validation, not semantic entailment, peer review, novelty cle
 Assembly also no longer automatically says that every claim was empirically observed to hold. It preserves the reported statement and states that evidence admission is not independent empirical validation. Negative/null findings can therefore enter the writing engine without a fabricated success sentence.
 
 Tests: `python -B -m unittest discover -s tests -p test_prepared.py`; full regression: `python -B -m unittest discover -s tests`. The tests exercise real Git fixtures, stale inputs, changed result values, wrong hashes, source/claim mismatches, an altered ledger envelope, unsafe/unlisted paths, and a real compiler when installed.
+
+## Declarative compilation in v0.4.0
+
+Run `python -m veridraft compile-paper spec.json --data-dir build --sync-out review`.
+The global `--data-dir build` spelling also works. The CLI prints the validated
+final directory on success. Its ledger records import, gate, assembly, draft,
+review and publication of the primary paper. The optional export contains the
+PDF editions, generated metrics, provenance and enabled visual review files.
+Use `--submission-ready` to reject any claim graded `pending_experiment` with
+exit status 2.
+
+A minimal specification for a single edition looks like this.
+
+```json
+{
+  "schema": "paper-spec@1", "bundle_id": "duration-study", "title": "Duration study",
+  "venue": "micro", "target_audience": "public", "boundary": "public_safe",
+  "ai_assisted": false, "manuscript_root": "manuscript", "paper": "paper.tex",
+  "renderer": "pdflatex", "bibtex": "refs.bib", "metrics_tex": "metrics.tex",
+  "template": "manuscript/paper.tex", "guidelines": "guide.md",
+  "assets": ["sections/results.tex"],
+  "artifacts": [{"id": "data", "repo": "observations", "path": "timings.json", "commit": "HEAD"}],
+  "metrics": [
+    {"macro": "VDBefore", "artifact": "data", "pointer": "/before", "result_id": "times", "name": "before"},
+    {"macro": "VDAfter", "artifact": "data", "pointer": "/after", "result_id": "times", "name": "after"}
+  ],
+  "derived_metrics": [
+    {"macro": "VDSaving", "op": "pct_reduction", "numerator": "VDBefore", "denominator": "VDAfter", "digits": 1}
+  ],
+  "claims": [
+    {"claim_id": "duration", "statement": "Duration decreased.", "type": "P1", "claim_tier": "empirical_measured",
+     "artifact_ids": ["data"], "result_refs": ["times"]}
+  ],
+  "double_blind": {"enabled": true, "forbid_patterns": ["Example Laboratory"], "max_body_pages": 10, "max_total_pages": 12},
+  "layout_qa": {"max_overfull_pt": 2.0, "render_pages_png": true, "dpi": 150, "emit_visual_gallery": true}
+}
+```
+
+Resolve the manuscript root, template, guidelines and evidence repositories from
+the spec directory. An evidence repository can also be absolute. Resolve all
+edition entries, bibliography, generated metrics and assets from the manuscript
+root. List included source files in `assets`. The compiler stages the verified
+files beside a generated `prepared-paper@2` manifest. An artifact at `HEAD`
+must match the committed bytes in the working tree. A pinned artifact uses
+the exact 40-character commit. An optional `sha256` checks the blob digest.
+
+Load the generated macros with `\input{metrics}`. Each name must match
+`^VD[A-Za-z]+$` and be unique. The supported operations are `ratio`, `diff`,
+`abs_diff`, `sum`, `product` and `pct_reduction`. The last computes
+`(numerator - denominator) / numerator * 100`. Operands always refer to raw
+unscaled metrics. Raw precision defaults to three decimal places and derived
+precision to two. `claim_tier` defaults to `empirical_measured`. Use
+`analytical_dse` for analytical estimates and `pending_experiment` for work
+awaiting a measurement.
+
+For a translation add `"variants": [{"id":"ko","paper":"paper-ko.tex","renderer":"lualatex"}]`.
+Each edition builds in a fresh directory. Citation keys, labels and used metric
+macros must agree across expanded manuscript bodies. Cite the bibliography
+from each edition. BibTeX runs between the first and final two LaTeX passes.
+For AI-assisted work, include a visible paragraph with the literal token
+`AI-assisted`, the tool and its purpose, and the authors' responsibility.
+The checks read the recursive source and the rendered text of every edition.
+
+Register each chart with `media_previews`, for example
+`[{"title":"Duration","pdf":"fig/duration.pdf","png":"fig/duration.png"}]`.
+Render both from the same data and drawing. Use the vector PDF in the paper
+and a high-resolution PNG for gallery review. Open `visual_gallery.html`
+offline and compare the complete pages side by side. Inspect figure labels,
+legends, clipping, overlaps, anonymity and translated captions visually.
+The text and layout checks complement this review. They cannot identify names
+drawn into image pixels or establish that two plot renderings mean the same thing.

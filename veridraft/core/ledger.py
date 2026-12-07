@@ -150,6 +150,7 @@ def canonical_digest(bundle: RawBundle) -> str:
             {
                 "claim_id": c.claim_id,
                 "type": c.type.value,
+                **({"claim_tier": c.claim_tier} if c.claim_tier != "empirical_measured" else {}),
                 "statement": c.statement,
                 # The confidentiality labels are load-bearing and never re-derived, so
                 # they MUST be covered by the integrity digest — otherwise a flipped
@@ -180,6 +181,9 @@ class Ledger:
         self.conn.execute("PRAGMA busy_timeout=5000")   # serialize concurrent writers
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self.conn.execute("BEGIN IMMEDIATE")
+        if "claim_tier" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(claim)")}:
+            self.conn.execute("ALTER TABLE claim ADD COLUMN claim_tier TEXT NOT NULL DEFAULT 'empirical_measured'")
         self.conn.commit()
 
     def close(self) -> None:
@@ -239,10 +243,10 @@ class Ledger:
             cur.execute(
                 "INSERT INTO claim "
                 "(claim_id, bundle_id, type, statement, result_refs, gate_status, "
-                " boundary, visibility) VALUES (?,?,?,?,?,?,?,?)",
+                " boundary, visibility, claim_tier) VALUES (?,?,?,?,?,?,?,?,?)",
                 (c.claim_id, bundle.bundle_id, c.type.value, c.statement,
                  json.dumps(c.result_refs), c.gate_status.value,
-                 c.boundary.value, c.visibility.value),
+                 c.boundary.value, c.visibility.value, c.claim_tier),
             )
             self._reconcile_interlock_body(c.claim_id, c.statement, now)
             for e in c.evidence:
@@ -297,6 +301,7 @@ class Ledger:
             claim_id=row["claim_id"],
             type=ClaimType(row["type"]),
             statement=row["statement"],
+            claim_tier=row["claim_tier"],
             evidence=evidence,
             result_refs=json.loads(row["result_refs"]),
             gate_status=GateStatus(row["gate_status"]),

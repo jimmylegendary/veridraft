@@ -34,6 +34,10 @@ def pointer(document, selector: str):
     if not selector.startswith("/"):
         raise ValueError("metric pointer must be JSON Pointer")
     for segment in selector[1:].split("/"):
+        if re.search(r"~(?![01])", segment):
+            raise ValueError("invalid JSON Pointer escape")
+        if isinstance(document, list) and not re.fullmatch(r"0|[1-9][0-9]*", segment):
+            raise ValueError("invalid JSON Pointer array index")
         segment = segment.replace("~1", "/").replace("~0", "~")
         document = (
             document[int(segment)] if isinstance(document, list) else document[segment]
@@ -54,7 +58,7 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
     m = json.loads(manifest_path.read_text())
     e = json.loads((inputs / "evidence_manifest.json").read_text())
     if (
-        m.get("schema") != "prepared-paper@1"
+        m.get("schema") not in {"prepared-paper@1", "prepared-paper@2"}
         or e.get("schema") != "assembled-evidence@1"
     ):
         raise ValueError("prepared/assembled schema differs")
@@ -68,7 +72,7 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
 
     root = manifest_path.parent
     names = [m["paper"], *m.get("assets", [])]
-    if m["paper"] != "paper.tex":
+    if m["schema"] == "prepared-paper@1" and m["paper"] != "paper.tex":
         raise ValueError("prepared paper entry must be paper.tex")
     if len(set(names)) != len(names) or set(m["files_sha256"]) != set(names):
         raise ValueError("prepared file allowlist differs")
@@ -86,18 +90,38 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         if digest(data) != m["files_sha256"][name]:
             raise ValueError(f"prepared asset changed: {name}")
         files[name] = data
+    if m["schema"] == "prepared-paper@2":
+        from .paper_qa import png_metadata
+
+        if metrics_name != Path(metrics_name).as_posix() or Path(metrics_name).suffix != ".tex":
+            raise ValueError("invalid generated metrics filename")
+        if any(Path(name).suffix in {".aux", ".bbl", ".blg", ".log"} for name in names):
+            raise ValueError("prepared assets include compiler intermediates")
+        entries = [m["paper"], *(v["paper"] for v in m.get("variants", []))]
+        if any(Path(entry).suffix != ".tex" or entry not in files for entry in entries):
+            raise ValueError("invalid manuscript entry")
+        if m.get("bibtex") and (m["bibtex"] not in files or Path(m["bibtex"]).suffix != ".bib"):
+            raise ValueError("invalid bibliography")
+        for item in m.get("media_previews", []):
+            pdf, png = item["pdf"], item["png"]
+            if (Path(pdf).suffix != ".pdf" or Path(png).suffix != ".png"
+                    or not files[pdf].startswith(b"%PDF-")):
+                raise ValueError("media preview requires PDF and PNG")
+            png_metadata(files[png])
     allowed = set(names) | {metrics_name}
     for name, data in files.items():
         if Path(name).suffix != ".tex":
             continue
         text = data.decode("utf-8")
+        if m["schema"] == "prepared-paper@2":
+            text = re.sub(r"(?<!\\)%[^\n]*", "", text)
         if re.search(
             r"\\(?:write|openin|openout|read|directlua|catcode|csname|newread|immediate)\b",
             text,
         ):
             raise ValueError("unsafe TeX primitive in prepared source")
         if re.search(
-            r"\\(?:newcommand|renewcommand|providecommand|def|let)\s*\{?\\VD[A-Za-z]+",
+            r"\\(?:newcommand|renewcommand|providecommand|def|let)\*?\s*\{?\\VD[A-Za-z]+",
             text,
         ):
             raise ValueError("prepared source overrides generated metric macro")
@@ -108,10 +132,16 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
             target = match[1]
             if target not in allowed and target + ".tex" not in allowed:
                 raise ValueError(f"unlisted TeX input: {target}")
+        if m["schema"] == "prepared-paper@2":
+            for group in re.findall(r"\\bibliography\s*\{([^}]+)\}", text):
+                for entry in group.split(","):
+                    bib = entry.strip().removesuffix(".bib") + ".bib"
+                    if bib not in allowed:
+                        raise ValueError(f"unlisted bibliography: {bib}")
         for target in re.findall(r"\\includegraphics(?:\[[^]]*\])?\{([^}]+)\}", text):
             if target not in allowed:
                 raise ValueError(f"unlisted graphic asset: {target}")
-    if m.get("ai_assisted") and "AI-assisted" not in files[m["paper"]].decode("utf-8"):
+    if m["schema"] == "prepared-paper@1" and m.get("ai_assisted") and "AI-assisted" not in files[m["paper"]].decode("utf-8"):
         raise ValueError("prepared AI-assisted draft lacks disclosure")
 
     blobs = {}
@@ -127,7 +157,7 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
                 "artifact must name a relative path at an exact git commit"
             )
         proc = subprocess.run(
-            ["git", "-C", artifact["repo"], "show", f"{commit}:{name}"],
+            ["git", "-C", artifact["repo"], "--no-optional-locks", "show", f"{commit}:{name}"],
             capture_output=True,
             timeout=30,
         )
@@ -153,6 +183,7 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         for v in r.get("metrics", [])
     }
     lines, macros = [], set()
+    raw = {}
     for binding in m["metrics"]:
         macro = binding["macro"]
         if not re.fullmatch(r"VD[A-Za-z]+", macro) or macro in macros:
@@ -161,6 +192,7 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         actual = numeric(
             pointer(json.loads(blobs[binding["artifact"]]), binding["pointer"])
         )
+        raw[macro] = actual
         expected = numeric(metrics[binding["result_id"], binding["name"]])
         if actual != expected:
             raise ValueError(f"metric result/source mismatch: {macro}")
@@ -173,7 +205,27 @@ def validate_prepared(manifest_path: Path, inputs: Path) -> dict:
         lines.append(f"\\newcommand{{\\{macro}}}{{{formatted}}}")
     if not lines:
         raise ValueError("prepared paper needs numeric result bindings")
+    extra = {}
+    if m["schema"] == "prepared-paper@2":
+        from .paper_qa import derived_value, check_sources
+
+        for binding in m.get("derived_metrics", []):
+            macro = binding["macro"]
+            if not re.fullmatch(r"VD[A-Za-z]+", macro) or macro in macros:
+                raise ValueError("invalid/duplicate derived metric macro")
+            macros.add(macro)
+            value = derived_value(binding, raw)
+            lines.append(f"\\newcommand{{\\{macro}}}{{{value}}}")
+        check_sources(m, files)
+        extra = {
+            "render_manifest": m,
+            "sources": [{"id": a["id"], "repo_name": Path(a["repo"]).name,
+                         "path": a["path"], "commit": a["commit"]} for a in m["artifacts"]],
+            "metrics": m["metrics"], "derived_metrics": m.get("derived_metrics", []),
+            "claims": [{"claim_id": c["claim_id"], "claim_tier": c["claim_tier"]} for c in e["claims"]],
+        }
     return {
+        **extra,
         "files": files,
         "metrics_name": metrics_name,
         "metrics_tex": "\n".join(lines) + "\n",

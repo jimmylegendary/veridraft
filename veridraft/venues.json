@@ -2,7 +2,7 @@
   "_note": "Venue registry: (1) AI-reviewer rubric/bar per venue, (2) LLM-use policy for the submission-readiness op. `policy_class` ∈ allowed|disclosure|prohibited. The submission-readiness op generates the required disclosure text and HARD-BLOCKS publish for `prohibited` venues (human sign-off required) — it never helps evade an AI ban. Thresholds are RISK proxies, not proof. New venue / policy change = edit this config.",
   "domains": {
     "se-agents": ["aiware", "icse", "icse-nier"],
-    "ai-system-architecture": ["mlsys", "isca"],
+    "ai-system-architecture": ["mlsys", "isca", "asplos", "micro", "hpca"],
     "modeling": ["neurips", "aaai", "science"]
   },
   "disclosure_templates": {
@@ -56,6 +56,33 @@
       "values": ["quantitative architecture evaluation (cycle-accurate sim or silicon)", "design-space analysis"],
       "notes": "Hardware/architecture; requires quantitative architectural evaluation (simulation or measurement).",
       "policy": { "policy_class": "disclosure", "screening": "similarity", "ai_detector_screening": false, "disclosure_required": true, "disclosure_location": "acknowledgments", "similarity_threshold": "~30%", "source": "ACM/IEEE policy" }
+    },
+    "asplos": {
+      "name": "asplos", "full_name": "ASPLOS — Architectural Support for Programming Languages and Operating Systems",
+      "domain": "ai-system-architecture", "track": "main", "empirical_bar": "high",
+      "recommendation_scale": "reject / weak-reject / borderline / weak-accept / accept",
+      "review_axes": ["novelty", "architecture_insight", "evaluation_sim_or_measurement", "soundness", "presentation"],
+      "values": ["quantitative architecture evaluation (cycle-accurate sim or silicon)", "design-space analysis"],
+      "notes": "Hardware/architecture; requires quantitative architectural evaluation (simulation or measurement).",
+      "policy": { "policy_class": "disclosure", "screening": "similarity", "ai_detector_screening": false, "disclosure_required": true, "disclosure_location": "acknowledgments", "similarity_threshold": null, "source": "Local disclosure review default" }
+    },
+    "micro": {
+      "name": "micro", "full_name": "MICRO — International Symposium on Microarchitecture",
+      "domain": "ai-system-architecture", "track": "main", "empirical_bar": "high",
+      "recommendation_scale": "reject / weak-reject / borderline / weak-accept / accept",
+      "review_axes": ["novelty", "architecture_insight", "evaluation_sim_or_measurement", "soundness", "presentation"],
+      "values": ["quantitative architecture evaluation (cycle-accurate sim or silicon)", "design-space analysis"],
+      "notes": "Hardware/architecture; requires quantitative architectural evaluation (simulation or measurement).",
+      "policy": { "policy_class": "disclosure", "screening": "similarity", "ai_detector_screening": false, "disclosure_required": true, "disclosure_location": "acknowledgments", "similarity_threshold": null, "source": "Local disclosure review default" }
+    },
+    "hpca": {
+      "name": "hpca", "full_name": "HPCA — International Symposium on High-Performance Computer Architecture",
+      "domain": "ai-system-architecture", "track": "main", "empirical_bar": "high",
+      "recommendation_scale": "reject / weak-reject / borderline / weak-accept / accept",
+      "review_axes": ["novelty", "architecture_insight", "evaluation_sim_or_measurement", "soundness", "presentation"],
+      "values": ["quantitative architecture evaluation (cycle-accurate sim or silicon)", "design-space analysis"],
+      "notes": "Hardware/architecture; requires quantitative architectural evaluation (simulation or measurement).",
+      "policy": { "policy_class": "disclosure", "screening": "similarity", "ai_detector_screening": false, "disclosure_required": true, "disclosure_location": "acknowledgments", "similarity_threshold": null, "source": "Local disclosure review default" }
     },
     "neurips": {
       "name": "neurips", "full_name": "NeurIPS — Conference on Neural Information Processing Systems",

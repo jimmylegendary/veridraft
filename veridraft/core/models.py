@@ -175,6 +175,12 @@ class Claim:
     # Patent-first interlock status, loaded from the ledger before gating.
     interlock_status: InterlockStatus = InterlockStatus.NONE
 
+    claim_tier: str = "empirical_measured"
+
+    def __post_init__(self):
+        if self.claim_tier not in {"empirical_measured", "analytical_dse", "pending_experiment"}:
+            raise ValueError(f"unknown claim_tier: {self.claim_tier}")
+
     def admissible_evidence(self) -> list[Evidence]:
         # De-duplicate by (kind, ref): the SAME artifact cited twice is ONE piece of admissible
         # evidence, so it cannot inflate a claim past a min-evidence floor (e.g. P3 needs 2).

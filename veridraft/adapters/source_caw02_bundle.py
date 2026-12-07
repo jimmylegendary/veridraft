@@ -85,6 +85,7 @@ def _parse_bundle(raw: dict) -> RawBundle:
             Claim(
                 claim_id=str(cd["claim_id"]),
                 type=ctype,
+                claim_tier=cd.get("claim_tier", "empirical_measured"),
                 statement=str(cd.get("statement", "")),
                 evidence=evidence,
                 result_refs=[str(x) for x in cd.get("result_refs", [])],

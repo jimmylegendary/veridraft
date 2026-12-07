@@ -55,7 +55,7 @@ def assemble_inputs(
     evidence_manifest = {
         "schema": "assembled-evidence@1",
         "claim_ids": [c.claim_id for c in claims],
-        "claims": [{"claim_id": c.claim_id, "evidence": [{"kind": e.kind.value, "ref": e.ref} for e in c.admissible_evidence()]} for c in claims],
+        "claims": [{"claim_id": c.claim_id, "claim_tier": c.claim_tier, "evidence": [{"kind": e.kind.value, "ref": e.ref} for e in c.admissible_evidence()]} for c in claims],
         "results": [{"result_id": r.result_id, "metrics": r.metrics} for r in results if r.result_id in cited_results],
         "input_sha256": {name: hashlib.sha256((inputs / name).read_bytes()).hexdigest() for name in ["idea.md", "experimental_log.md", "template.tex", "conference_guidelines.md"]},
     }
