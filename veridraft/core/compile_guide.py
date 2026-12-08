@@ -11,7 +11,8 @@ import tempfile
 
 from .compile_paper import sync_files
 from .guide_media import check_text, inspect_site
-from .guide_site import GuideSite
+from .guide_portal import check_portal
+from .guide_site import Document, GuideSite, PortalDocument
 from .paper_qa import derived_display, derived_number
 from .prepared import digest, numeric, pointer, safe_file
 
@@ -127,6 +128,12 @@ def guide_gallery(report):
     for edition in report["editions"]:
         sections.append(f"<li>{escape(edition['id'])} · {escape(edition['entry'])} · "
                         f"{len(edition['metrics'])} metrics · {len(edition['code_refs'])} code references</li>")
+    if "docs_portal" in report:
+        portal = report["docs_portal"]
+        sections.append("</ul><h2>Documentation portal</h2><ul>")
+        for key, count in portal["pages_per_edition"].items():
+            sections.append(f"<li>{escape(key)} · {count} documents</li>")
+        sections.append(f"<li>{portal['search_entries']} search entries</li>")
     sections.append("</ul><h2>Deliverables</h2><ul>")
     for item in report["deliverables"]:
         key = "pages" if item["kind"] == "pdf" else "slides"
@@ -173,11 +180,14 @@ def compile_guide(path, data_dir, worktree=False, emit_metrics_only=False, sync_
             blob, record = read_source(source, path.parent, worktree, heads)
             check_symbols(source, blob)
             records.append(dict(record, symbols=source["symbols"]))
-        site = GuideSite((path.parent / spec["site_root"]).resolve())
+        site = GuideSite((path.parent / spec["site_root"]).resolve(),
+                         PortalDocument if "docs_portal" in spec else Document)
         editions = site.editions(spec, metrics, {source["id"] for source in sources})
         deliverables = inspect_site(site, deliverables, patterns)
         report = dict(sealed=not worktree, artifacts=artifacts, code_refs=records,
                       editions=editions, deliverables=deliverables)
+        if "docs_portal" in spec:
+            report["docs_portal"] = check_portal(site, spec, patterns)
         outputs["guide_provenance.json"] = json.dumps(report, ensure_ascii=False, indent=2)
         outputs["guide_gallery.html"] = guide_gallery(report)
     with tempfile.TemporaryDirectory() as tmp:

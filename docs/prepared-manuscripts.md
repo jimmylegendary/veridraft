@@ -152,6 +152,16 @@ artifact and metric bindings, optional TeX path, and forbidden patterns.
     ]}},
     "required_zoom_levels": {"type": "array", "minItems": 1,
       "items": {"enum": ["Z0", "Z1", "Z2", "Z3"]}, "default": ["Z0", "Z1", "Z2", "Z3"]},
+    "docs_portal": {"type": "object", "additionalProperties": false, "required": ["search_index"],
+      "properties": {
+        "min_doc_pages_per_edition": {"type": "integer", "minimum": 1, "default": 1},
+        "require_sidebar_nav": {"type": "boolean", "default": true},
+        "require_toc_nav": {"type": "boolean", "default": true},
+        "require_prev_next_chain": {"type": "boolean", "default": true},
+        "require_lang_switch_mirror": {"type": "boolean", "default": true},
+        "search_index": {"type": "string", "minLength": 1},
+        "exclude_from_portal_chrome": {"type": "array", "items": {"type": "string"}, "default": []}
+      }},
     "editions": {"type": "array", "minItems": 1, "items": {"type": "object",
       "required": ["id", "entry"], "properties": {
         "id": {"$ref": "#/$defs/id"}, "entry": {"type": "string"},
@@ -259,3 +269,57 @@ The public-file sweep includes unlisted site files, PNG text chunks, XML and
 relationships inside slide decks, and PDF page text and metadata. PDF checks
 require the Poppler commands `pdftotext` and `pdfinfo`. Each forbidden pattern
 uses Python regular expression syntax.
+
+### Documentation portals
+
+Add `docs_portal` to enable portal validation during a full build.
+The metrics-only bootstrap can run before any HTML or search files exist.
+Supply `search_index` as a file path relative to `site_root`.
+List each edition's entry once in `entry`, followed by its other documents in
+reading order in `pages`. Each registered file belongs to one edition.
+Use `exclude_from_portal_chrome` for registered supplementary pages such as
+a slide deck. Paths resolve from `site_root` and entries must remain included.
+Ordinary guide checks still cover supplementary pages.
+
+After exclusions, each edition must meet `min_doc_pages_per_edition` and cover
+all required zoom levels across its documents. Each page lies beneath its
+entry's parent directory. Removing this directory prefix yields the ordered
+slug list, which must match across editions.
+
+- Put a search control such as `<button data-docs-search>Search</button>` on every document.
+- In `data-docs-sidebar`, link directly to every document of the current edition, including the current page.
+- In `data-docs-toc`, use local fragment links to body H2 or H3 IDs. Cover every H2 when a page has two or more. Place download links outside this container.
+- Mark a single link to each existing neighbor with `data-docs-prev` or `data-docs-next`. Omit the marker for a missing neighbor.
+- Use `data-docs-lang-switch` links to reach the corresponding slug in each other edition.
+
+Each `require_*` flag controls its named navigation check independently.
+Search controls and search coverage are always required. For the UTF-8 search
+index, use the following JSON Schema.
+
+~~~json
+{
+  "type": "object",
+  "required": ["version", "entries"],
+  "properties": {
+    "version": {"const": 1},
+    "entries": {"type": "array", "items": {
+      "type": "object", "required": ["edition", "path", "anchor", "title", "text"],
+      "properties": {
+        "edition": {"type": "string"}, "path": {"type": "string"},
+        "anchor": {"type": "string"}, "title": {"type": "string", "minLength": 1},
+        "text": {"type": "string", "minLength": 1}
+      }
+    }}
+  }
+}
+~~~
+
+Use the edition ID and canonical site-root-relative document path for each
+row (e.g. `en/notes/start.html`). Include one row with an empty anchor per
+document and one row per body H2 ID. Additional rows may address body H3 IDs.
+Write the bare ID without a leading hash. Each edition, path and anchor tuple
+must be unique. Both title and excerpt must occur in the document body after
+whitespace normalization. Navigation, scripts, styles and templates supply no
+searchable text. The index is subject to the guide's forbidden patterns.
+Successful builds record page counts per edition and the search row count in
+`guide_provenance.json` and `guide_gallery.html`.

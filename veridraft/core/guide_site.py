@@ -102,15 +102,76 @@ class Document(HTMLParser):
                 metric.append(data)
 
 
+class PortalDocument(Document):
+    """Collect navigation and article text alongside ordinary guide checks."""
+
+    blocks = set("address article aside blockquote br dd div dl dt figcaption figure footer "
+                 "h1 h2 h3 h4 h5 h6 header hr li main ol p pre section table td th tr ul".split())
+
+    def __init__(self, text):
+        self.contexts = []
+        self.containers = set()
+        self.navigation = {key: [] for key in ("sidebar", "toc", "prev", "next", "lang-switch")}
+        self.search = False
+        self.body = []
+        self.headings = []
+        super().__init__(text)
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        a = dict(attrs)
+        inside, omit, heading, inert = self.contexts[-1] if self.contexts else (set(), False, None, False)
+        inert = inert or tag in {"head", "script", "style", "template", "title"}
+        markers = {key[10:] for key in a if key.startswith("data-docs-")} if not inert else set()
+        containers = markers & {"sidebar", "toc"}
+        self.containers.update(containers)
+        inside = inside | containers
+        controls = markers & {"prev", "next", "lang-switch"}
+        href = a.get("href") or ""
+        if not inert:
+            for key in controls:
+                self.navigation[key].append(href if tag == "a" else "")
+            if tag == "a" and "href" in a:
+                for key in inside:
+                    self.navigation[key].append(href)
+        if "search" in markers and (tag in {"button", "input", "select"} or
+                                    tag == "a" and href or a.get("role") in {"button", "searchbox"}):
+            self.search = True
+        omit = omit or inert or bool(inside or controls) or "search" in markers or tag == "nav"
+        if not omit:
+            if tag in self.blocks:
+                self.body.append(" ")
+            if tag in {"h2", "h3"}:
+                heading = []
+                self.headings.append((tag, a.get("id"), heading))
+        if tag not in VOID:
+            self.contexts.append((inside, omit, heading, inert))
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        del self.contexts[len(self.stack):]
+        if tag in self.blocks:
+            self.body.append(" ")
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        _, omit, heading, _ = self.contexts[-1] if self.contexts else (None, False, None, False)
+        if not omit:
+            self.body.append(data)
+            if heading is not None:
+                heading.append(data)
+
+
 class GuideSite:
-    def __init__(self, root):
+    def __init__(self, root, document_type=Document):
+        self.document_type = document_type
         self.root = root
         self.documents = {}
         self.checked_stylesheets = set()
 
     def document(self, path):
         if path not in self.documents:
-            self.documents[path] = Document(path.read_text(encoding="utf-8-sig"))
+            self.documents[path] = self.document_type(path.read_text(encoding="utf-8-sig"))
         return self.documents[path]
 
     def target(self, source, url, navigation=False):
