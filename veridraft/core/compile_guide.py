@@ -132,7 +132,16 @@ def guide_gallery(report):
         portal = report["docs_portal"]
         sections.append("</ul><h2>Documentation portal</h2><ul>")
         for key, count in portal["pages_per_edition"].items():
-            sections.append(f"<li>{escape(key)} · {count} documents</li>")
+            sections.append(f"<li>{escape(key)} · {count} documents<ul>")
+            for metric, label in (("body_chars_per_edition", "body characters"),
+                                  ("non_exempt_body_chars_per_edition", "non-exempt characters"),
+                                  ("body_words_per_edition", "body words"),
+                                  ("min_page_body_chars_per_edition", "minimum page characters"),
+                                  ("repeated_block_ratio_per_edition", "repeated block ratio"),
+                                  ("repeated_ngram_ratio_per_edition", "repeated n-gram ratio")):
+                value = portal[metric][key]
+                sections.append(f"<li>{label}: {value if value is not None else 'n/a'}</li>")
+            sections.append("</ul></li>")
         sections.append(f"<li>{portal['search_entries']} search entries</li>")
     sections.append("</ul><h2>Deliverables</h2><ul>")
     for item in report["deliverables"]:

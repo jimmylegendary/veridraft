@@ -115,7 +115,56 @@ class PortalDocument(Document):
         self.search = False
         self.body = []
         self.headings = []
+        self.article_stack = []
+        self.has_region = False
+        self.article_pieces = []
+        self.article_headings = []
+        self.prose_blocks = []
         super().__init__(text)
+        self.article_text = self.normalized(self.article_pieces)
+        self.article_headings = [(tag, key, self.normalized(parts))
+                                 for tag, key, parts in self.article_headings]
+        self.prose_blocks = [value for parts in self.prose_blocks if (value := self.normalized(parts))]
+        self.article_pieces.clear()
+
+    @staticmethod
+    def normalized(parts):
+        return " ".join("".join(parts).split())
+
+    def article_context(self):
+        return self.article_stack[-1] if self.article_stack else (False, False, None, None)
+
+    def append_article_text(self, text, heading, block):
+        self.article_pieces.append(text)
+        if heading is not None:
+            heading.append(text)
+        if block is not None:
+            block.append(text)
+
+    def start_article_element(self, tag, attrs, omit):
+        region, hidden, heading, block = self.article_context()
+        if tag in {"article", "main"}:
+            if not self.has_region:
+                # Discard the fragment fallback even if this first region is empty.
+                self.has_region = True
+                self.article_pieces.clear()
+                self.article_headings.clear()
+                self.prose_blocks.clear()
+            if not region:
+                heading = block = None
+            region = True
+        hidden = hidden or omit or tag in {"header", "dialog", "svg"}
+        if not hidden and (region or not self.has_region):
+            if tag in self.blocks:
+                self.append_article_text(" ", heading, block)
+            if tag in {"h2", "h3"}:
+                heading = []
+                self.article_headings.append((tag, attrs.get("id"), heading))
+            if tag in {"p", "li"}:
+                block = []
+                self.prose_blocks.append(block)
+        if tag not in VOID:
+            self.article_stack.append((region, hidden, heading, block))
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
@@ -138,6 +187,7 @@ class PortalDocument(Document):
                                     tag == "a" and href or a.get("role") in {"button", "searchbox"}):
             self.search = True
         omit = omit or inert or bool(inside or controls) or "search" in markers or tag == "nav"
+        self.start_article_element(tag, a, omit)
         if not omit:
             if tag in self.blocks:
                 self.body.append(" ")
@@ -150,11 +200,18 @@ class PortalDocument(Document):
     def handle_endtag(self, tag):
         super().handle_endtag(tag)
         del self.contexts[len(self.stack):]
+        del self.article_stack[len(self.stack):]
+        region, hidden, heading, block = self.article_context()
+        if tag in self.blocks and not hidden and (region or not self.has_region):
+            self.append_article_text(" ", heading, block)
         if tag in self.blocks:
             self.body.append(" ")
 
     def handle_data(self, data):
         super().handle_data(data)
+        region, hidden, article_heading, block = self.article_context()
+        if not hidden and (region or not self.has_region):
+            self.append_article_text(data, article_heading, block)
         _, omit, heading, _ = self.contexts[-1] if self.contexts else (None, False, None, False)
         if not omit:
             self.body.append(data)

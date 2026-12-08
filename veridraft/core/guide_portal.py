@@ -11,6 +11,11 @@ from .prepared import safe_file
 FLAGS = {"require_sidebar_nav", "require_toc_nav", "require_prev_next_chain", "require_lang_switch_mirror"}
 
 
+VOLUME_OPTIONS = {"min_body_chars_per_edition", "min_non_exempt_body_chars_per_edition",
+                  "min_doc_body_chars", "min_doc_words"}
+RATIO_OPTIONS = {"max_repeated_block_ratio", "max_repeated_ngram_ratio"}
+
+
 def portal_file(site, name):
     if not isinstance(name, str) or not name.strip() or "\\" in name or urlsplit(name).scheme:
         raise ValueError("expected relative portal path")
@@ -133,9 +138,94 @@ def check_search(site, groups, index, patterns):
     return len(seen)
 
 
+def depth_exemptions(site, groups, names):
+    if not isinstance(names, list):
+        raise ValueError("expected depth_exempt_pages array")
+    exempt = {portal_file(site, name) for name in names}
+    if len(exempt) != len(names) or exempt - set().union(*groups.values()):
+        raise ValueError("duplicate, excluded or unregistered depth exemption")
+    slugs = [{p.relative_to(paths[0].parent) for p in paths if p in exempt} for paths in groups.values()]
+    if any(group != slugs[0] for group in slugs):
+        raise ValueError("asymmetric depth exemptions")
+    return exempt
+
+
+def repeated_ratio(items):
+    seen = set()
+    total = 0
+    for total, item in enumerate(items, 1):
+        seen.add(item)
+    return (total - len(seen)) / total if total else 0.0
+
+
+def block_ngrams(blocks, size):
+    for block in blocks:
+        tokens = block.casefold().split()
+        for i in range(len(tokens) - size + 1):
+            yield tuple(tokens[i:i + size])
+
+
+def check_depth(site, config, groups):
+    for key in VOLUME_OPTIONS & config.keys():
+        limits = config[key]
+        if (not isinstance(limits, dict) or limits.keys() - groups.keys()
+                or any(type(v) is not int or v < 1 for v in limits.values())):
+            raise ValueError(f"invalid {key}")
+    for key in RATIO_OPTIONS & config.keys():
+        value = config[key]
+        if type(value) not in (float, int) or not 0 <= value < 1:
+            raise ValueError(f"invalid {key}")
+    size = config.get("ngram_size", 8)
+    if type(size) is not int or size < 2:
+        raise ValueError("invalid ngram_size")
+    min_h3 = config.get("min_h3_per_doc", 0)
+    toc = config.get("require_h3_toc", False)
+    if type(min_h3) is not int or min_h3 < 0 or type(toc) is not bool:
+        raise ValueError("invalid h3 options")
+    exempt = depth_exemptions(site, groups, config.get("depth_exempt_pages", []))
+    report = {}
+    for edition, paths in groups.items():
+        eligible = [p for p in paths if p not in exempt]
+        docs = [site.document(p) for p in eligible]
+        lengths = [len(doc.article_text) for doc in docs]
+        all_text = [site.document(p).article_text for p in paths]
+        blocks = [block for doc in docs for block in doc.prose_blocks]
+        block_ratio = repeated_ratio(b for b in blocks if len(b) >= 80)
+        gram_ratio = repeated_ratio(block_ngrams(blocks, size))
+        total_chars = sum(map(len, all_text))
+        eligible_chars = sum(lengths)
+        minimum = min(lengths, default=None)
+        for key, actual in (("min_body_chars_per_edition", total_chars),
+                            ("min_non_exempt_body_chars_per_edition", eligible_chars),
+                            ("min_doc_body_chars", minimum),
+                            ("min_doc_words", min((len(d.article_text.split()) for d in docs), default=None))):
+            limit = config.get(key, {}).get(edition)
+            if limit is not None and (actual is None or actual < limit):
+                raise ValueError(f"{edition}: {key} below minimum")
+        if "min_h3_per_doc" in config or toc:
+            for path, doc in zip(eligible, docs):
+                ids = [key for tag, key, _ in doc.article_headings if tag == "h3"]
+                if len(ids) < min_h3 or any(not key or not key.strip() for key in ids):
+                    raise ValueError(f"insufficient or unanchored h3 in {path.name}")
+                if toc and {"#" + key for key in ids} - {decoded(url) for url in doc.navigation["toc"]}:
+                    raise ValueError(f"incomplete h3 toc in {path.name}")
+        for key, actual in (("max_repeated_block_ratio", block_ratio), ("max_repeated_ngram_ratio", gram_ratio)):
+            if key in config and actual > config[key]:
+                raise ValueError(f"{edition}: {key} exceeded")
+        for key, value in (("body_chars_per_edition", total_chars),
+                           ("non_exempt_body_chars_per_edition", eligible_chars),
+                           ("body_words_per_edition", sum(len(t.split()) for t in all_text)),
+                           ("min_page_body_chars_per_edition", minimum),
+                           ("repeated_block_ratio_per_edition", round(block_ratio, 6)),
+                           ("repeated_ngram_ratio_per_edition", round(gram_ratio, 6))):
+            report.setdefault(key, {})[edition] = value
+    return report
+
+
 def check_portal(site, spec, patterns):
     config = spec["docs_portal"]
     keys = FLAGS | {"min_doc_pages_per_edition", "exclude_from_portal_chrome", "search_index"}
+    keys |= VOLUME_OPTIONS | RATIO_OPTIONS | {"ngram_size", "min_h3_per_doc", "depth_exempt_pages", "require_h3_toc"}
     if not isinstance(config, dict) or config.keys() - keys:
         raise ValueError("invalid docs_portal options")
     if any(type(config.get(key, True)) is not bool for key in FLAGS):
@@ -145,4 +235,5 @@ def check_portal(site, spec, patterns):
     check_navigation(site, config, groups)
     count = check_search(site, groups, index, patterns)
     return dict(pages_per_edition={key: len(paths) for key, paths in groups.items()},
-                search_index=index.relative_to(site.root).as_posix(), search_entries=count)
+                search_index=index.relative_to(site.root).as_posix(), search_entries=count,
+                **check_depth(site, config, groups))
